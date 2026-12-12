@@ -362,7 +362,18 @@
           };
         });
 
-        const cur = hourly36[0] || {};
+        const cur0 = hourly36[0] || {};
+        const cur1 = hourly36[1] || cur0;
+        const kstMin = parseInt(nowDate.toLocaleString("sv-SE", { timeZone: "Asia/Seoul" }).slice(14, 16), 10) || 0;
+        const minFrac = Math.min(1, Math.max(0, kstMin / 60));
+        const lerp = (a, b, d = 1) => (a != null && b != null) ? Number((a + (b - a) * minFrac).toFixed(d)) : (a ?? b);
+        const cur = {
+          ...cur0,
+          temp_c: lerp(cur0.temp_c, cur1.temp_c, 1),
+          feels_c: lerp(cur0.feels_c, cur1.feels_c, 1),
+          humidity: lerp(cur0.humidity, cur1.humidity, 0),
+          wind_ms: lerp(cur0.wind_ms, cur1.wind_ms, 1),
+        };
         const todayW = weekly[0] || {};
         const tomW = weekly[1] || {};
         const tomKey = dayKeys[1];
