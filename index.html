@@ -1,0 +1,603 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>실시간 5개 기관 교차검증 날씨</title>
+  <meta name="description" content="ECMWF·영국·일본·미국·독일 5개 기상 모델 교차검증! 내 위치(GPS)와 전국 동네 실시간 날씨·주간 2시간 예보" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="실시간 5개 기관 교차검증 날씨" />
+  <meta property="og:description" content="내 위치(GPS)나 동네 검색으로 5개 기상 모델 교차검증 예보를 바로 확인하세요." />
+  <meta property="og:image" content="https://minkyusarang-design.github.io/weather-cross-check/icon.png" />
+  <meta property="og:image:width" content="512" />
+  <meta property="og:image:height" content="512" />
+  <meta property="og:url" content="https://minkyusarang-design.github.io/weather-cross-check/" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:image" content="https://minkyusarang-design.github.io/weather-cross-check/icon.png" />
+  <link rel="icon" type="image/png" href="icon.png" />
+  <link rel="apple-touch-icon" href="icon.png" />
+  <style>
+    :root {
+      --bg: #f1f5f9;
+      --card: #ffffff;
+      --card-sub: #f8fafc;
+      --text: #0f172a;
+      --muted: #64748b;
+      --border: #e2e8f0;
+      --accent: #0284c7;
+      --accent-soft: #e0f2fe;
+      --accent-text: #0369a1;
+      --warn-bg: #fffbeb;
+      --warn-border: #fde68a;
+      --warn-text: #92400e;
+      --shadow: 0 2px 12px rgba(15, 23, 42, 0.06);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0b1120;
+        --card: #111827;
+        --card-sub: #1e293b;
+        --text: #f1f5f9;
+        --muted: #94a3b8;
+        --border: #273449;
+        --accent: #38bdf8;
+        --accent-soft: rgba(56, 189, 248, 0.14);
+        --accent-text: #7dd3fc;
+        --warn-bg: rgba(245, 158, 11, 0.12);
+        --warn-border: rgba(245, 158, 11, 0.35);
+        --warn-text: #fcd34d;
+        --shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
+      }
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0;
+      background: var(--bg); color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    .wrap {
+      max-width: 820px;
+      margin: 0 auto;
+      padding: 12px 12px calc(24px + env(safe-area-inset-bottom));
+      display: flex; flex-direction: column; gap: 12px;
+    }
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 16px; padding: 14px; box-shadow: var(--shadow);
+    }
+    .header-top {
+      display: flex; justify-content: space-between; align-items: flex-start;
+      gap: 10px; flex-wrap: wrap;
+    }
+    .brand-row { display: flex; align-items: center; gap: 10px; }
+    .app-icon { width: 38px; height: 38px; border-radius: 10px; object-fit: cover; flex-shrink: 0; }
+    .loc-name { font-size: 17px; font-weight: 800; letter-spacing: -0.02em; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .badge {
+      font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px;
+      background: var(--accent-soft); color: var(--accent-text);
+    }
+    .loc-sub { font-size: 11.5px; color: var(--muted); margin-top: 3px; }
+    .btn-row { display: flex; gap: 6px; flex-wrap: wrap; }
+    button {
+      border: 1px solid var(--border); background: var(--card-sub); color: var(--text);
+      border-radius: 10px; padding: 7px 11px; font-size: 12.5px; font-weight: 600;
+      cursor: pointer; font-family: inherit;
+    }
+    button.primary { background: var(--accent); color: #fff; border-color: transparent; }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    .search-bar { display: none; gap: 6px; margin-top: 10px; }
+    .search-bar.open { display: flex; }
+    .search-bar input {
+      flex: 1; min-width: 0; padding: 8px 11px; border-radius: 10px;
+      border: 1px solid var(--border); background: var(--card-sub); color: var(--text);
+      font-size: 13.5px; font-family: inherit;
+    }
+    .status-msg {
+      margin-top: 8px; font-size: 12px; color: var(--accent-text);
+      background: var(--accent-soft); padding: 7px 10px; border-radius: 10px; display: none;
+    }
+    .status-msg.show { display: block; }
+
+    .hero { display: flex; justify-content: space-between; align-items: center; gap: 14px; flex-wrap: wrap; }
+    .hero-main { display: flex; align-items: center; gap: 12px; }
+    .hero-icon { font-size: 42px; line-height: 1; }
+    .hero-temp { font-size: 40px; font-weight: 800; letter-spacing: -0.04em; line-height: 1; font-variant-numeric: tabular-nums; }
+    .hero-meta { font-size: 13px; color: var(--muted); margin-top: 5px; line-height: 1.45; }
+    .hero-meta strong { color: var(--text); }
+    .metrics {
+      display: grid; grid-template-columns: repeat(3, minmax(84px, 1fr));
+      gap: 7px; flex: 1; min-width: 240px;
+    }
+    .metric { background: var(--card-sub); border-radius: 11px; padding: 8px 9px; }
+    .metric-k { font-size: 10.5px; color: var(--muted); }
+    .metric-v { font-size: 13px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+    .tip-line {
+      margin-top: 12px; padding: 9px 11px; border-radius: 11px;
+      background: var(--accent-soft); color: var(--accent-text);
+      font-size: 12.5px; line-height: 1.5; font-weight: 600;
+    }
+
+    .tabs {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;
+      background: var(--card); border: 1px solid var(--border);
+      padding: 5px; border-radius: 14px; box-shadow: var(--shadow);
+    }
+    .tab-btn {
+      border: none; background: transparent; color: var(--muted);
+      padding: 9px 6px; border-radius: 10px; font-size: 13px; font-weight: 700;
+    }
+    .tab-btn.active { background: var(--accent); color: #fff; }
+
+    .section-head {
+      display: flex; justify-content: space-between; align-items: center;
+      gap: 8px; flex-wrap: wrap; margin-bottom: 10px;
+    }
+    .section-title { font-size: 15px; font-weight: 800; letter-spacing: -0.01em; }
+    .section-sub { font-size: 11.5px; color: var(--muted); }
+    .chip-row { display: flex; gap: 5px; }
+    .chip {
+      padding: 5px 10px; border-radius: 999px; font-size: 11.5px;
+      border: 1px solid var(--border); background: var(--card-sub); color: var(--muted);
+    }
+    .chip.active { background: var(--accent); color: #fff; border-color: transparent; }
+
+    .chart-scroll { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; padding-bottom: 4px; }
+    .chart-tooltip {
+      font-size: 12px; color: var(--muted); background: var(--card-sub);
+      padding: 8px 10px; border-radius: 10px; margin-bottom: 8px;
+      display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px;
+    }
+    .table-wrap { width: 100%; overflow-x: auto; border: 1px solid var(--border); border-radius: 12px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    th, td { padding: 7px 8px; text-align: center; border-bottom: 1px solid var(--border); }
+    th { background: var(--card-sub); color: var(--muted); font-weight: 600; }
+    tr:last-child td { border-bottom: none; }
+    tr.midnight td { border-top: 2px solid var(--accent); }
+    .td-left { text-align: left; }
+
+    .week-list { display: flex; flex-direction: column; gap: 8px; }
+    .week-item {
+      background: var(--card-sub); border: 1px solid transparent; border-radius: 12px;
+      padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; cursor: pointer;
+    }
+    .week-item.open { border-color: var(--accent); }
+    .week-top {
+      display: grid; grid-template-columns: 78px 34px 40px 1fr 40px 54px;
+      align-items: center; gap: 6px; font-size: 12.5px; font-variant-numeric: tabular-nums;
+    }
+    .w-bar-track { height: 7px; border-radius: 999px; background: var(--border); position: relative; overflow: hidden; }
+    .w-bar-fill { position: absolute; top: 0; bottom: 0; border-radius: 999px; background: linear-gradient(90deg, #38bdf8, #f59e0b); }
+    .week-sub { font-size: 11.5px; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px; }
+    .slots-grid {
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px;
+      margin-top: 6px; padding-top: 8px; border-top: 1px dashed var(--border);
+    }
+    @media (min-width: 640px) { .slots-grid { grid-template-columns: repeat(6, 1fr); } }
+    .slot-box {
+      background: var(--card); border: 1px solid var(--border); border-radius: 9px;
+      padding: 6px 4px; text-align: center; font-size: 11px; line-height: 1.35;
+    }
+    .slot-hr { font-weight: 700; color: var(--muted); }
+    .slot-ico { font-size: 16px; margin: 2px 0; }
+    .slot-tmp { font-size: 12.5px; font-weight: 800; }
+    .slot-rain { color: var(--accent); font-weight: 600; font-size: 10.5px; }
+
+    .note-list { margin: 8px 0 0; padding-left: 16px; font-size: 12px; color: var(--muted); line-height: 1.55; }
+    .footer { font-size: 11px; color: var(--muted); text-align: center; line-height: 1.6; padding-top: 2px; }
+  </style>
+</head>
+<body>
+  <div class="wrap" id="app">
+    <div class="card">실시간 날씨를 불러오는 중입니다...</div>
+  </div>
+
+  <script>
+    const MODELS = [
+      { key: "ecmwf_ifs025", name: "ECMWF IFS (유럽중기센터)", weight: 0.309, reason: "중위도·한반도 종관 기압계 강점" },
+      { key: "ukmo_seamless", name: "영국 기상청 (UKMO)", weight: 0.242, reason: "해상·편서풍 기단 유입 포착" },
+      { key: "gfs_seamless", name: "미국 기상청 (NOAA GFS)", weight: 0.170, reason: "대규모 상층 기압골 변동성 추적" },
+      { key: "icon_seamless", name: "독일 기상청 (DWD ICON)", weight: 0.149, reason: "단기 기온·바람장 정밀 보정" },
+      { key: "jma_seamless", name: "일본 기상청 (JMA)", weight: 0.130, reason: "동아시아 계절풍·강수대 참고" }
+    ];
+
+    const state = {
+      lat: 36.656386,
+      lon: 127.433115,
+      place: "충청북도 청주시 흥덕구 외북동",
+      mode: "default",
+      data: null,
+      loading: false,
+      statusMsg: "",
+      searchOpen: false,
+      tab: "hourly",
+      hourFilter: 24,
+      selectedIdx: 0,
+      openDayIdx: null
+    };
+
+    function esc(s) {
+      return String(s == null ? "" : s)
+        .replace(/&/g, "&amp;").replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+
+    function wmoInfo(code, prob, rain) {
+      if (prob != null && prob < 45 && (rain == null || rain < 1.0) && [51,53,55,61,63,65,80,81,82].includes(code)) {
+        return { text: prob >= 25 ? "흐림" : "구름 많음", icon: prob >= 25 ? "☁️" : "⛅" };
+      }
+      const map = {
+        0: ["맑음", "☀️"], 1: ["대체로 맑음", "🌤️"], 2: ["구름 조금", "⛅"], 3: ["흐림", "☁️"],
+        45: ["안개", "🌫️"], 48: ["상고대 안개", "🌫️"],
+        51: ["약한 이슬비", "🌦️"], 53: ["이슬비", "🌦️"], 55: ["강한 이슬비", "🌧️"],
+        61: ["약한 비", "🌧️"], 63: ["비", "🌧️"], 65: ["강한 비", "🌧️"],
+        71: ["약한 눈", "🌨️"], 73: ["눈", "❄️"], 75: ["강한 눈", "❄️"],
+        80: ["소나기", "🌦️"], 81: ["소나기", "🌧️"], 82: ["강한 소나기", "⛈️"],
+        95: ["뇌우", "⛈️"], 96: ["우박 동반 뇌우", "⛈️"], 99: ["강한 뇌우", "⛈️"]
+      };
+      const hit = map[code] || ["구름 많음", "⛅"];
+      return { text: hit[0], icon: hit[1] };
+    }
+
+    function windDirKo(deg) {
+      if (deg == null) return "-";
+      const dirs = ["북", "북북동", "북동", "동북동", "동", "동남동", "남동", "남남동", "남", "남남서", "남서", "서남서", "서", "서북서", "북서", "북북서"];
+      return dirs[Math.round(((deg % 360) / 22.5)) % 16] + "풍";
+    }
+
+    function pmGrade(val, is25) {
+      if (val == null) return "-";
+      if (!is25) return val <= 30 ? "좋음" : val <= 80 ? "보통" : val <= 150 ? "나쁨" : "매우나쁨";
+      return val <= 15 ? "좋음" : val <= 35 ? "보통" : val <= 75 ? "나쁨" : "매우나쁨";
+    }
+
+    function weightedAvg(pairs, decimals = 1) {
+      const valid = pairs.filter(p => p[0] != null && !Number.isNaN(p[0]));
+      if (!valid.length) return null;
+      const wSum = valid.reduce((a, b) => a + b[1], 0);
+      const val = valid.reduce((a, b) => a + b[0] * b[1], 0) / wSum;
+      return Number(val.toFixed(decimals));
+    }
+
+    function kstNowString() {
+      const d = new Date();
+      return d.toLocaleString("sv-SE", { timeZone: "Asia/Seoul" }).slice(0, 16) + " KST";
+    }
+
+    async function reverseGeocode(lat, lon) {
+      try {
+        const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&accept-language=ko`);
+        const j = await res.json();
+        const a = j.address || {};
+        const parts = [a.province || a.city || a.state, a.county || a.borough || a.city_district, a.suburb || a.town || a.village || a.neighbourhood].filter(Boolean);
+        return parts.length ? [...new Set(parts)].join(" ") : (j.display_name || `위도 ${lat.toFixed(3)}, 경도 ${lon.toFixed(3)}`);
+      } catch (_) {
+        return `위도 ${lat.toFixed(3)}, 경도 ${lon.toFixed(3)}`;
+      }
+    }
+
+    async function fetchWeather(lat, lon, placeLabel, mode) {
+      state.loading = true;
+      state.statusMsg = "5개 기상 모델 데이터를 교차검증하는 중...";
+      render();
+      try {
+        const modelStr = MODELS.map(m => m.key).join(",");
+        const omUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
+          `&hourly=temperature_2m,apparent_temperature,relative_humidity_2m,precipitation_probability,precipitation,snowfall,weather_code,wind_speed_10m,wind_direction_10m` +
+          `&models=${modelStr}&timezone=Asia%2FSeoul&forecast_days=8&wind_speed_unit=ms`;
+        const aqUrl = `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lat}&longitude=${lon}&current=pm10,pm2_5,uv_index&timezone=Asia%2FSeoul`;
+
+        const [omRes, aqRes] = await Promise.all([fetch(omUrl), fetch(aqUrl).catch(() => null)]);
+        const om = await omRes.json();
+        const aq = aqRes ? await aqRes.json().catch(() => ({})) : {};
+        const h = om.hourly || {};
+        const times = h.time || [];
+
+        const nowDate = new Date();
+        const kstStr = nowDate.toLocaleString("sv-SE", { timeZone: "Asia/Seoul" }).replace(" ", "T").slice(0, 13) + ":00";
+        let startIdx = times.findIndex(t => t >= kstStr);
+        if (startIdx < 0) startIdx = 0;
+
+        const hourly36 = [];
+        for (let i = startIdx; i < Math.min(startIdx + 36, times.length); i++) {
+          const ts = times[i];
+          const hr = ts.slice(11, 13);
+          const temp = weightedAvg(MODELS.map(m => [h[`temperature_2m_${m.key}`]?.[i], m.weight]), 1);
+          const feels = weightedAvg(MODELS.map(m => [h[`apparent_temperature_${m.key}`]?.[i], m.weight]), 1);
+          const prob = Math.round(weightedAvg(MODELS.map(m => [h[`precipitation_probability_${m.key}`]?.[i], m.weight]), 0) || 0);
+          const rain = weightedAvg(MODELS.map(m => [h[`precipitation_${m.key}`]?.[i], m.weight]), 1) || 0;
+          const snow = weightedAvg(MODELS.map(m => [h[`snowfall_${m.key}`]?.[i], m.weight]), 1) || 0;
+          const hum = Math.round(weightedAvg(MODELS.map(m => [h[`relative_humidity_2m_${m.key}`]?.[i], m.weight]), 0) || 0);
+          const wind = weightedAvg(MODELS.map(m => [h[`wind_speed_10m_${m.key}`]?.[i], m.weight]), 1) || 0;
+          const wdir = h[`wind_direction_10m_ecmwf_ifs025`]?.[i] ?? h[`wind_direction_10m_gfs_seamless`]?.[i];
+          const wcode = h[`weather_code_ecmwf_ifs025`]?.[i] ?? h[`weather_code_gfs_seamless`]?.[i] ?? 2;
+          const info = wmoInfo(wcode, prob, rain);
+          hourly36.push({
+            ts, hour_label: hr + "시", date_short: ts.slice(5, 10).replace("-", "/"),
+            is_midnight: hr === "00", temp_c: temp, feels_c: feels,
+            prob_pct: prob, rain_mm: rain, snow_cm: snow,
+            humidity: hum, wind_ms: wind, wind_dir: windDirKo(wdir),
+            cond_ko: info.text, icon: info.icon
+          });
+        }
+
+        const dayMap = {};
+        const dayNames = ["일", "월", "화", "수", "목", "금", "토"];
+        for (let i = 0; i < times.length; i++) {
+          const dKey = times[i].slice(0, 10);
+          if (!dayMap[dKey]) dayMap[dKey] = [];
+          dayMap[dKey].push(i);
+        }
+        const todayKey = kstStr.slice(0, 10);
+        const dayKeys = Object.keys(dayMap).filter(k => k >= todayKey).slice(0, 7);
+        const weekly = dayKeys.map((dk, idx) => {
+          const idxs = dayMap[dk];
+          const tList = [], pList = [], rList = [], slots = [];
+          for (const i of idxs) {
+            const t = weightedAvg(MODELS.map(m => [h[`temperature_2m_${m.key}`]?.[i], m.weight]), 1);
+            const p = Math.round(weightedAvg(MODELS.map(m => [h[`precipitation_probability_${m.key}`]?.[i], m.weight]), 0) || 0);
+            const r = weightedAvg(MODELS.map(m => [h[`precipitation_${m.key}`]?.[i], m.weight]), 1) || 0;
+            const hr = parseInt(times[i].slice(11, 13), 10);
+            const wcode = h[`weather_code_ecmwf_ifs025`]?.[i] ?? h[`weather_code_gfs_seamless`]?.[i] ?? 2;
+            const info = wmoInfo(wcode, p, r);
+            if (t != null) tList.push(t);
+            pList.push(p);
+            rList.push(r);
+            if (hr % 2 === 0) {
+              slots.push({
+                hour: String(hr).padStart(2, "0") + "시",
+                temp_c: t, prob_pct: p, rain_mm: r, icon: info.icon, cond_ko: info.text
+              });
+            }
+          }
+          const dt = new Date(dk + "T12:00:00+09:00");
+          const wDay = dayNames[dt.getUTCDay()];
+          const dateKo = (idx === 0 ? "오늘 " : idx === 1 ? "내일 " : "") + dk.slice(5).replace("-", "/") + `(${wDay})`;
+          const maxP = Math.max(...pList);
+          const sumR = Number(rList.reduce((a, b) => a + b, 0).toFixed(1));
+          const midSlot = slots[Math.floor(slots.length / 2)] || slots[0] || { icon: "⛅", cond_ko: "구름 많음" };
+          return {
+            date_ko: dateKo, tmin: Math.min(...tList), tmax: Math.max(...tList),
+            prob_pct: maxP, rain_mm: sumR, icon: midSlot.icon, cond_ko: midSlot.cond_ko, slots_2h: slots
+          };
+        });
+
+        const cur = hourly36[0] || {};
+        const todayW = weekly[0] || {};
+        const tomW = weekly[1] || {};
+        const tomKey = dayKeys[1];
+        const tomIdxs = tomKey ? dayMap[tomKey] : [];
+        const todayIdxs = dayMap[todayKey] || [];
+        const crossCheck = MODELS.map((m, idx) => {
+          const tdTemps = todayIdxs.map(i => h[`temperature_2m_${m.key}`]?.[i]).filter(v => v != null);
+          const tmTemps = tomIdxs.map(i => h[`temperature_2m_${m.key}`]?.[i]).filter(v => v != null);
+          const tmProbs = tomIdxs.map(i => h[`precipitation_probability_${m.key}`]?.[i]).filter(v => v != null);
+          const tmRains = tomIdxs.map(i => h[`precipitation_${m.key}`]?.[i]).filter(v => v != null);
+          return {
+            rank: idx + 1,
+            source: m.name,
+            weight_pct: Math.round(m.weight * 100),
+            today: tdTemps.length ? `${Math.min(...tdTemps).toFixed(1)}~${Math.max(...tdTemps).toFixed(1)}℃` : "-",
+            tomorrow: tmTemps.length ? `${Math.min(...tmTemps).toFixed(1)}~${Math.max(...tmTemps).toFixed(1)}℃` : "-",
+            tomorrow_rain: `${Math.round(Math.max(0, ...tmProbs))}% / ${tmRains.reduce((a, b) => a + b, 0).toFixed(1)}mm`,
+            reason: m.reason
+          };
+        });
+
+        const aqCur = aq.current || {};
+        state.lat = lat; state.lon = lon; state.place = placeLabel; state.mode = mode;
+        state.data = {
+          updated_kst: kstNowString(),
+          now: {
+            temp_c: cur.temp_c, feels_c: cur.feels_c, condition: cur.cond_ko, icon: cur.icon,
+            today_low: todayW.tmin, today_high: todayW.tmax,
+            wind_dir: cur.wind_dir, wind_ms: cur.wind_ms, humidity: cur.humidity,
+            uv: aqCur.uv_index != null ? Math.round(aqCur.uv_index) : "-"
+          },
+          air_quality: {
+            pm10: aqCur.pm10 != null ? Math.round(aqCur.pm10) : null,
+            pm10_grade: pmGrade(aqCur.pm10, false),
+            pm25: aqCur.pm2_5 != null ? Math.round(aqCur.pm2_5) : null,
+            pm25_grade: pmGrade(aqCur.pm2_5, true)
+          },
+          one_liner: `내일(${tomW.date_ko || ""}) 최저 ${tomW.tmin ?? "-"}℃ / 최고 ${tomW.tmax ?? "-"}℃, 강수확률 최대 ${tomW.prob_pct ?? 0}%입니다.`,
+          hourly_36h: hourly36,
+          weekly: weekly,
+          cross_check: crossCheck
+        };
+        state.statusMsg = "";
+      } catch (e) {
+        state.statusMsg = "날씨 조회 오류: " + e.message;
+      } finally {
+        state.loading = false;
+        render();
+      }
+    }
+
+    function useGps() {
+      if (!navigator.geolocation) {
+        state.statusMsg = "이 브라우저에서는 GPS를 지원하지 않습니다. 지역 검색을 이용해 주세요.";
+        render();
+        return;
+      }
+      state.loading = true;
+      state.statusMsg = "현재 GPS 위치를 확인하는 중...";
+      render();
+      navigator.geolocation.getCurrentPosition(
+        async function(pos) {
+          const lat = pos.coords.latitude;
+          const lon = pos.coords.longitude;
+          const label = await reverseGeocode(lat, lon);
+          fetchWeather(lat, lon, label, "gps");
+        },
+        function() {
+          state.loading = false;
+          state.statusMsg = "위치 권한이 거부되었거나 확인할 수 없습니다. 🔍 검색으로 동네를 입력해 주세요.";
+          render();
+        },
+        { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 }
+      );
+    }
+
+    async function searchPlace() {
+      const q = (document.getElementById("qInput")?.value || "").trim();
+      if (!q) return;
+      state.loading = true;
+      state.statusMsg = `'${q}' 위치를 찾는 중...`;
+      render();
+      try {
+        const res = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=3&language=ko&format=json`);
+        const j = await res.json();
+        if (j.results && j.results.length) {
+          const r = j.results[0];
+          const label = [r.admin1, r.name].filter(Boolean).join(" ");
+          state.searchOpen = false;
+          await fetchWeather(r.latitude, r.longitude, label, "search");
+          return;
+        }
+        const nomRes = await fetch(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q)}&format=json&limit=1&accept-language=ko`);
+        const nom = await nomRes.json();
+        if (nom && nom.length) {
+          const r = nom[0];
+          state.searchOpen = false;
+          await fetchWeather(parseFloat(r.lat), parseFloat(r.lon), r.display_name.split(",").slice(0, 3).join(" "), "search");
+          return;
+        }
+        state.statusMsg = `'${q}' 위치를 찾지 못했습니다. (예: 청주, 강남구, 부산 해운대)`;
+      } catch (e) {
+        state.statusMsg = "위치 검색 오류: " + e.message;
+      } finally {
+        state.loading = false;
+        render();
+      }
+    }
+
+    function renderChart(hours) {
+      const list = (hours || []).slice(0, state.hourFilter);
+      if (!list.length) return "";
+      const stepX = 34, padL = 26, padR = 18, padT = 22, padB = 44, W = padL + padR + (list.length - 1) * stepX, H = 180, plotH = H - padT - padB;
+      const temps = list.map(h => h.temp_c).filter(v => v != null);
+      const minT = Math.min(...temps) - 1.5, maxT = Math.max(...temps) + 1.5, span = Math.max(2, maxT - minT);
+      const xy = list.map((h, i) => ({ x: padL + i * stepX, y: padT + (1 - (h.temp_c - minT) / span) * plotH, h }));
+      const pathD = xy.map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+      return `<div class="chart-scroll"><svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
+        <path d="${pathD}" fill="none" stroke="var(--accent)" stroke-width="2.5" stroke-linecap="round" />
+        ${xy.map((p, i) => `
+          <g style="cursor:pointer" onclick="state.selectedIdx=${i};render()">
+            <circle cx="${p.x}" cy="${p.y}" r="${i === state.selectedIdx ? 5.5 : 3.2}" fill="${i === state.selectedIdx ? "#f59e0b" : "var(--accent)"}" />
+            <text x="${p.x}" y="${p.y - 8}" text-anchor="middle" font-size="10.5" font-weight="700" fill="var(--text)">${p.h.temp_c}°</text>
+            <text x="${p.x}" y="${H - 22}" text-anchor="middle" font-size="10" fill="var(--muted)">${esc(p.h.hour_label)}</text>
+            <text x="${p.x}" y="${H - 8}" text-anchor="middle" font-size="9.5" fill="var(--accent-text)">${p.h.prob_pct > 0 ? p.h.prob_pct + "%" : ""}</text>
+          </g>
+        `).join("")}
+      </svg></div>`;
+    }
+
+    function render() {
+      const root = document.getElementById("app");
+      const d = state.data;
+      if (!d) {
+        root.innerHTML = `<div class="card"><div class="status-msg show">${esc(state.statusMsg || "불러오는 중...")}</div></div>`;
+        return;
+      }
+      const n = d.now, aq = d.air_quality;
+      const modeBadge = state.mode === "gps" ? "📍 내 GPS" : (state.mode === "search" ? "🔍 검색 위치" : "🏠 기본 위치");
+      let tabHtml = "";
+      if (state.tab === "hourly") {
+        const list = d.hourly_36h.slice(0, state.hourFilter);
+        const sel = list[state.selectedIdx] || list[0];
+        tabHtml = `<div class="card">
+          <div class="section-head">
+            <div><div class="section-title">⏱️ 시간별 예보 (5개 기관 합의)</div><div class="section-sub">점 터치 시 상세 확인</div></div>
+            <div class="chip-row">
+              <button class="chip ${state.hourFilter === 24 ? "active" : ""}" onclick="state.hourFilter=24;state.selectedIdx=0;render()">24시간</button>
+              <button class="chip ${state.hourFilter === 36 ? "active" : ""}" onclick="state.hourFilter=36;state.selectedIdx=0;render()">36시간</button>
+            </div>
+          </div>
+          ${sel ? `<div class="chart-tooltip"><span><strong>${esc(sel.date_short)} ${esc(sel.hour_label)}</strong> · ${esc(sel.cond_ko)}</span><span>기온 <strong>${sel.temp_c}℃</strong> (체감 ${sel.feels_c}℃) · 강수 ${sel.prob_pct}%</span></div>` : ""}
+          ${renderChart(d.hourly_36h)}
+          <div class="table-wrap"><table><thead><tr><th>시각</th><th>날씨</th><th>기온</th><th>체감</th><th>강수%</th><th>강수량</th><th>바람</th></tr></thead><tbody>
+            ${list.map(h => `<tr class="${h.is_midnight ? "midnight" : ""}"><td><strong>${esc(h.hour_label)}</strong></td><td>${h.icon} ${esc(h.cond_ko)}</td><td><strong>${h.temp_c}℃</strong></td><td>${h.feels_c}℃</td><td>${h.prob_pct}%</td><td>${h.rain_mm}mm</td><td>${esc(h.wind_dir)} ${h.wind_ms}m/s</td></tr>`).join("")}
+          </tbody></table></div>
+        </div>`;
+      } else if (state.tab === "weekly") {
+        const gMin = Math.min(...d.weekly.map(w => w.tmin)), gMax = Math.max(...d.weekly.map(w => w.tmax)), span = Math.max(1, gMax - gMin);
+        tabHtml = `<div class="card">
+          <div class="section-head"><div><div class="section-title">📅 주간 7일 예보</div><div class="section-sub">날짜 터치 시 2시간 단위 확인</div></div></div>
+          <div class="week-list">${d.weekly.map((w, idx) => {
+            const left = ((w.tmin - gMin) / span) * 100, width = Math.max(8, ((w.tmax - w.tmin) / span) * 100), isOpen = state.openDayIdx === idx;
+            return `<div class="week-item ${isOpen ? "open" : ""}" onclick="state.openDayIdx=(state.openDayIdx===${idx}?null:${idx});render()">
+              <div class="week-top"><strong>${esc(w.date_ko)}</strong><span style="text-align:center">${w.icon}</span><span>${w.tmin}°</span><div class="w-bar-track"><div class="w-bar-fill" style="left:${left.toFixed(1)}%;width:${width.toFixed(1)}%"></div></div><span>${w.tmax}°</span><span style="text-align:right;color:var(--accent-text)">${w.prob_pct}%</span></div>
+              <div class="week-sub"><span>${esc(w.cond_ko)}</span><span>강수 ${w.rain_mm}mm · ${isOpen ? "접기 ▲" : "2시간별 ▼"}</span></div>
+              ${isOpen ? `<div class="slots-grid" onclick="event.stopPropagation()">${w.slots_2h.map(s => `<div class="slot-box"><div class="slot-hr">${esc(s.hour)}</div><div class="slot-ico">${s.icon}</div><div class="slot-tmp">${s.temp_c}°</div><div class="slot-rain">${s.prob_pct}%</div></div>`).join("")}</div>` : ""}
+            </div>`;
+          }).join("")}</div>
+        </div>`;
+      } else {
+        tabHtml = `<div class="card">
+          <div class="section-head"><div><div class="section-title">🔍 5개 기관 교차검증 비교</div><div class="section-sub">실황 보정 가중치 반영</div></div></div>
+          <div class="table-wrap"><table><thead><tr><th>가중치</th><th class="td-left">기관 / 모델</th><th>오늘 범위</th><th>내일 범위</th><th>내일 강수</th><th class="td-left">특징</th></tr></thead><tbody>
+            ${d.cross_check.map(c => `<tr><td><strong>${c.weight_pct}%</strong></td><td class="td-left"><strong>${esc(c.source)}</strong></td><td>${esc(c.today)}</td><td>${esc(c.tomorrow)}</td><td>${esc(c.tomorrow_rain)}</td><td class="td-left" style="color:var(--muted)">${esc(c.reason)}</td></tr>`).join("")}
+          </tbody></table></div>
+          <ul class="note-list">
+            <li>가중치 기준 (2026-12-12 보정 2회 반영): ECMWF 31% · UKMO 24% · GFS 17% · ICON 15% · JMA 13%</li>
+            <li>독립 웹 버전은 별도 서버 없이 브라우저가 Open-Meteo 5개 기상 모델과 대기질 API를 직접 조회합니다.</li>
+          </ul>
+        </div>`;
+      }
+
+      root.innerHTML = `
+        <div class="card">
+          <div class="header-top">
+            <div class="brand-row">
+              <img class="app-icon" src="icon.png" alt="날씨" />
+              <div>
+                <div class="loc-name"><span>${esc(state.place)}</span><span class="badge">${modeBadge}</span></div>
+                <div class="loc-sub">${esc(d.updated_kst)}</div>
+              </div>
+            </div>
+            <div class="btn-row">
+              <button class="primary" onclick="useGps()" ${state.loading ? "disabled" : ""}>📍 내 위치</button>
+              <button onclick="state.searchOpen=!state.searchOpen;render()" ${state.loading ? "disabled" : ""}>🔍 검색</button>
+              <button onclick="fetchWeather(state.lat, state.lon, state.place, state.mode)" ${state.loading ? "disabled" : ""}>↻</button>
+            </div>
+          </div>
+          <div class="search-bar ${state.searchOpen ? "open" : ""}">
+            <input id="qInput" type="text" placeholder="동네·시·구 입력 (예: 청주, 강남구, 해운대)" onkeydown="if(event.key==='Enter')searchPlace()" />
+            <button class="primary" onclick="searchPlace()">조회</button>
+          </div>
+          <div class="status-msg ${state.statusMsg ? "show" : ""}">${esc(state.statusMsg)}</div>
+        </div>
+        <div class="card">
+          <div class="hero">
+            <div class="hero-main">
+              <div class="hero-icon">${n.icon || "⛅"}</div>
+              <div>
+                <div class="hero-temp">${n.temp_c ?? "-"}℃</div>
+                <div class="hero-meta"><strong>${esc(n.condition)}</strong> · 체감 <strong>${n.feels_c ?? "-"}℃</strong><br/>오늘 최저 <strong>${n.today_low ?? "-"}℃</strong> / 최고 <strong>${n.today_high ?? "-"}℃</strong></div>
+              </div>
+            </div>
+            <div class="metrics">
+              <div class="metric"><div class="metric-k">바람</div><div class="metric-v">${esc(n.wind_dir)} ${n.wind_ms ?? "-"}m/s</div></div>
+              <div class="metric"><div class="metric-k">습도</div><div class="metric-v">${n.humidity ?? "-"}%</div></div>
+              <div class="metric"><div class="metric-k">자외선(UV)</div><div class="metric-v">${n.uv}</div></div>
+              <div class="metric"><div class="metric-k">미세 PM10</div><div class="metric-v">${aq.pm10 ?? "-"} (${esc(aq.pm10_grade)})</div></div>
+              <div class="metric"><div class="metric-k">초미세 PM2.5</div><div class="metric-v">${aq.pm25 ?? "-"} (${esc(aq.pm25_grade)})</div></div>
+            </div>
+          </div>
+          <div class="tip-line">💡 ${esc(d.one_liner)}</div>
+        </div>
+        <div class="tabs">
+          <button class="tab-btn ${state.tab === "hourly" ? "active" : ""}" onclick="state.tab='hourly';render()">⏱️ 시간별</button>
+          <button class="tab-btn ${state.tab === "weekly" ? "active" : ""}" onclick="state.tab='weekly';render()">📅 주간 7일</button>
+          <button class="tab-btn ${state.tab === "models" ? "active" : ""}" onclick="state.tab='models';render()">🔍 기관 비교</button>
+        </div>
+        ${tabHtml}
+        <div class="footer">Data: Open-Meteo (ECMWF · UKMO · GFS · ICON · JMA) & OpenStreetMap Nominatim</div>
+      `;
+    }
+
+    fetchWeather(state.lat, state.lon, state.place, state.mode);
+  </script>
+</body>
+</html>
