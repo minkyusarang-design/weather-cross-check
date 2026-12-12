@@ -8,12 +8,12 @@
   <meta property="og:type" content="website" />
   <meta property="og:title" content="실시간 5개 기관 교차검증 날씨" />
   <meta property="og:description" content="내 위치(GPS)나 동네 검색으로 5개 기상 모델 교차검증 예보를 바로 확인하세요." />
-  <meta property="og:image" content="https://minkyusarang-design.github.io/weather-cross-check/icon.png" />
+  <meta property="og:image" content="https://minkyusarang-design.github.io/weather-cross-check/og-icon.png" />
   <meta property="og:image:width" content="512" />
   <meta property="og:image:height" content="512" />
   <meta property="og:url" content="https://minkyusarang-design.github.io/weather-cross-check/" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://minkyusarang-design.github.io/weather-cross-check/icon.png" />
+  <meta name="twitter:image" content="https://minkyusarang-design.github.io/weather-cross-check/og-icon.png" />
   <link rel="icon" type="image/png" href="icon.png" />
   <link rel="apple-touch-icon" href="icon.png" />
   <style>
@@ -379,7 +379,9 @@
             weight_pct: Math.round(m.weight * 100),
             today: tdTemps.length ? `${Math.min(...tdTemps).toFixed(1)}~${Math.max(...tdTemps).toFixed(1)}℃` : "-",
             tomorrow: tmTemps.length ? `${Math.min(...tmTemps).toFixed(1)}~${Math.max(...tmTemps).toFixed(1)}℃` : "-",
-            tomorrow_rain: `${Math.round(Math.max(0, ...tmProbs))}% / ${tmRains.reduce((a, b) => a + b, 0).toFixed(1)}mm`,
+            tomorrow_rain: (tmProbs.length || tmRains.length)
+              ? `${tmProbs.length ? Math.round(Math.max(...tmProbs)) + "%" : "미제공"} / ${tmRains.length ? tmRains.reduce((a, b) => a + b, 0).toFixed(1) + "mm" : "-"}`
+              : "자료 없음(-)",
             reason: m.reason
           };
         });
@@ -439,37 +441,83 @@
       );
     }
 
+    let searchCandidates = [];
     async function searchPlace() {
       const q = (document.getElementById("qInput")?.value || "").trim();
       if (!q) return;
       state.loading = true;
+      searchCandidates = [];
       state.statusMsg = `'${q}' 위치를 찾는 중...`;
       render();
       try {
-        const res = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=3&language=ko&format=json`);
-        const j = await res.json();
-        if (j.results && j.results.length) {
-          const r = j.results[0];
-          const label = [r.admin1, r.name].filter(Boolean).join(" ");
+        let hits = [];
+        try {
+          const nomKr = await fetch(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q)}&format=json&addressdetails=1&limit=5&countrycodes=kr&accept-language=ko`);
+          const nomKrJson = await nomKr.json();
+          if (Array.isArray(nomKrJson) && nomKrJson.length) {
+            hits = nomKrJson.map(r => {
+              const a = r.address || {};
+              const shortName = [a.province || a.city || a.state, a.borough || a.county || a.city_district, a.suburb || a.town || a.village || a.neighbourhood].filter(Boolean);
+              const label = shortName.length ? [...new Set(shortName)].join(" ") : r.display_name.split(",").slice(0, 3).join(" ");
+              return { label, lat: parseFloat(r.lat), lon: parseFloat(r.lon), rank: (a.city || a.borough || a.county) ? 0 : 1 };
+            });
+            hits.sort((a, b) => a.rank - b.rank);
+          }
+        } catch (_) {}
+
+        if (!hits.length) {
+          const res = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=5&language=ko&format=json`);
+          const j = await res.json();
+          if (j.results && j.results.length) {
+            const sorted = [...j.results].sort((a, b) => (a.country_code === "KR" ? -1 : 1) - (b.country_code === "KR" ? -1 : 1));
+            hits = sorted.map(r => ({
+              label: [r.country_code === "KR" ? "" : r.country, r.admin1, r.name].filter(Boolean).join(" "),
+              lat: r.latitude, lon: r.longitude
+            }));
+          }
+        }
+
+        if (!hits.length) {
+          const nomGlobal = await fetch(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q)}&format=json&limit=3&accept-language=ko`);
+          const ng = await nomGlobal.json();
+          if (Array.isArray(ng) && ng.length) {
+            hits = ng.map(r => ({ label: r.display_name.split(",").slice(0, 3).join(" "), lat: parseFloat(r.lat), lon: parseFloat(r.lon) }));
+          }
+        }
+
+        const dedup = [];
+        const seen = new Set();
+        for (const h of hits) {
+          if (!seen.has(h.label)) { seen.add(h.label); dedup.push(h); }
+        }
+
+        if (dedup.length === 1) {
           state.searchOpen = false;
-          await fetchWeather(r.latitude, r.longitude, label, "search");
+          await fetchWeather(dedup[0].lat, dedup[0].lon, dedup[0].label, "search");
           return;
         }
-        const nomRes = await fetch(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q)}&format=json&limit=1&accept-language=ko`);
-        const nom = await nomRes.json();
-        if (nom && nom.length) {
-          const r = nom[0];
-          state.searchOpen = false;
-          await fetchWeather(parseFloat(r.lat), parseFloat(r.lon), r.display_name.split(",").slice(0, 3).join(" "), "search");
+        if (dedup.length > 1) {
+          searchCandidates = dedup.slice(0, 5);
+          state.statusMsg = "원하시는 지역을 선택해 주세요.";
+          state.loading = false;
+          render();
           return;
         }
-        state.statusMsg = `'${q}' 위치를 찾지 못했습니다. (예: 청주, 강남구, 부산 해운대)`;
+        state.statusMsg = `'${q}' 위치를 찾지 못했습니다. (예: 청주, 서울 강남구, 부산 해운대)`;
       } catch (e) {
         state.statusMsg = "위치 검색 오류: " + e.message;
       } finally {
         state.loading = false;
         render();
       }
+    }
+
+    function pickCandidate(idx) {
+      const c = searchCandidates[idx];
+      if (!c) return;
+      searchCandidates = [];
+      state.searchOpen = false;
+      fetchWeather(c.lat, c.lon, c.label, "search");
     }
 
     function renderChart(hours) {
@@ -540,7 +588,7 @@
             ${d.cross_check.map(c => `<tr><td><strong>${c.weight_pct}%</strong></td><td class="td-left"><strong>${esc(c.source)}</strong></td><td>${esc(c.today)}</td><td>${esc(c.tomorrow)}</td><td>${esc(c.tomorrow_rain)}</td><td class="td-left" style="color:var(--muted)">${esc(c.reason)}</td></tr>`).join("")}
           </tbody></table></div>
           <ul class="note-list">
-            <li>가중치 기준 (2026-12-12 보정 2회 반영): ECMWF 31% · UKMO 24% · GFS 17% · ICON 15% · JMA 13%</li>
+            <li>가중치 기준: 2026-12-12 기준 고정값 (ECMWF 31% · UKMO 24% · GFS 17% · ICON 15% · JMA 13%) — 12/16 최종 보정 후 갱신 예정</li>
             <li>독립 웹 버전은 별도 서버 없이 브라우저가 Open-Meteo 5개 기상 모델과 대기질 API를 직접 조회합니다.</li>
           </ul>
         </div>`;
@@ -566,6 +614,7 @@
             <input id="qInput" type="text" placeholder="동네·시·구 입력 (예: 청주, 강남구, 해운대)" onkeydown="if(event.key==='Enter')searchPlace()" />
             <button class="primary" onclick="searchPlace()">조회</button>
           </div>
+          ${searchCandidates.length ? `<div class="chip-row" style="margin-top:8px;flex-wrap:wrap">${searchCandidates.map((c, idx) => `<button class="chip" onclick="pickCandidate(${idx})">📍 ${esc(c.label)}</button>`).join("")}</div>` : ""}
           <div class="status-msg ${state.statusMsg ? "show" : ""}">${esc(state.statusMsg)}</div>
         </div>
         <div class="card">
