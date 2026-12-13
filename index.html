@@ -216,10 +216,16 @@
       plan: "12/16 20:15 최종 보정 예정 · 16일 이후에도 실제 날씨와 차이가 크면 계속 보정합니다"
     };
 
-    const state = {
+    const DEFAULT_LOC = {
       lat: 36.656386,
       lon: 127.433115,
-      place: "충청북도 청주시 흥덕구 외북동",
+      place: "충청북도 청주시 흥덕구 외북동"
+    };
+
+    const state = {
+      lat: DEFAULT_LOC.lat,
+      lon: DEFAULT_LOC.lon,
+      place: DEFAULT_LOC.place,
       mode: "default",
       data: null,
       loading: false,
@@ -471,11 +477,22 @@
         const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&accept-language=ko`);
         const j = await res.json();
         const a = j.address || {};
-        const parts = [a.province || a.city || a.state, a.county || a.borough || a.city_district, a.suburb || a.town || a.village || a.neighbourhood].filter(Boolean);
+        const parts = [
+          a.province || a.state,
+          a.city,
+          a.borough || a.county || a.city_district,
+          a.quarter || a.suburb || a.town || a.village || a.neighbourhood || a.hamlet
+        ].filter(Boolean);
         return parts.length ? [...new Set(parts)].join(" ") : (j.display_name || `위도 ${lat.toFixed(3)}, 경도 ${lon.toFixed(3)}`);
       } catch (_) {
         return `위도 ${lat.toFixed(3)}, 경도 ${lon.toFixed(3)}`;
       }
+    }
+
+    function useDefault() {
+      searchCandidates = [];
+      state.searchOpen = false;
+      fetchWeather(DEFAULT_LOC.lat, DEFAULT_LOC.lon, DEFAULT_LOC.place, "default");
     }
 
     async function fetchWeather(lat, lon, placeLabel, mode) {
@@ -710,7 +727,12 @@
           if (Array.isArray(nomKrJson) && nomKrJson.length) {
             hits = nomKrJson.map(r => {
               const a = r.address || {};
-              const shortName = [a.province || a.city || a.state, a.borough || a.county || a.city_district, a.suburb || a.town || a.village || a.neighbourhood].filter(Boolean);
+              const shortName = [
+                a.province || a.state,
+                a.city,
+                a.borough || a.county || a.city_district,
+                a.quarter || a.suburb || a.town || a.village || a.neighbourhood || a.hamlet
+              ].filter(Boolean);
               const label = shortName.length ? [...new Set(shortName)].join(" ") : r.display_name.split(",").slice(0, 3).join(" ");
               return { label, lat: parseFloat(r.lat), lon: parseFloat(r.lon), rank: (a.city || a.borough || a.county) ? 0 : 1 };
             });
@@ -865,6 +887,7 @@
             </div>
             <div class="btn-row">
               <button class="primary" onclick="useGps()" ${state.loading ? "disabled" : ""}>📍 내 위치</button>
+              <button onclick="useDefault()" ${state.loading ? "disabled" : ""}>🏠 외북동</button>
               <button onclick="state.searchOpen=!state.searchOpen;render()" ${state.loading ? "disabled" : ""}>🔍 검색</button>
               <button onclick="fetchWeather(state.lat, state.lon, state.place, state.mode)" ${state.loading ? "disabled" : ""}>↻</button>
             </div>
@@ -905,18 +928,14 @@
       `;
     }
 
-    // 열자마자: 지난 화면을 즉시 띄우고, 지연 0으로 5개 모델+대기질을 병렬 갱신한다.
+    // 열자마자: 앱과 동일하게 기본 위치(외북동) 화면을 즉시 띄우고, 지연 0으로 5개 모델+대기질을 병렬 갱신한다.
     (function boot() {
       const saved = loadLast();
-      if (saved) {
+      if (saved && saved.mode === "default" && saved.place === DEFAULT_LOC.place) {
         state.data = saved.data;
-        state.place = saved.place || state.place;
-        state.lat = saved.lat != null ? saved.lat : state.lat;
-        state.lon = saved.lon != null ? saved.lon : state.lon;
-        state.mode = saved.mode || state.mode;
         render();
       }
-      fetchWeather(state.lat, state.lon, state.place, state.mode);
+      useDefault();
     })();
   </script>
 </body>
