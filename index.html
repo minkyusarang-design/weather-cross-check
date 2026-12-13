@@ -370,7 +370,7 @@
       }
       sentences.push(core.join(", ") + ".");
 
-      const dryDay = today.filter(h => hourOf(h) >= 9 && hourOf(h) <= 18 && (h.prob_pct || 0) < 35 && (h.rain_mm || 0) < 0.2);
+      const dryDay = today.filter(h => hourOf(h) >= 9 && hourOf(h) <= 18 && (h.prob_pct || 0) < 40 && (h.rain_mm || 0) < 0.2 && (h.wind_ms || 0) < 6.0);
       let actionTxt = "";
       if (dryDay.length) {
         const block = [dryDay[0]];
