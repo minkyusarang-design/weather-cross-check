@@ -194,11 +194,11 @@
 
   <script>
     const MODELS = [
-      { key: "ecmwf_ifs025", name: "ECMWF IFS (유럽중기센터)", weight: 0.309, reason: "중위도·한반도 종관 기압계 강점" },
-      { key: "ukmo_seamless", name: "영국 기상청 (UKMO)", weight: 0.242, reason: "해상·편서풍 기단 유입 포착" },
-      { key: "gfs_seamless", name: "미국 기상청 (NOAA GFS)", weight: 0.170, reason: "대규모 상층 기압골 변동성 추적" },
-      { key: "icon_seamless", name: "독일 기상청 (DWD ICON)", weight: 0.149, reason: "단기 기온·바람장 정밀 보정" },
-      { key: "jma_seamless", name: "일본 기상청 (JMA)", weight: 0.130, reason: "동아시아 계절풍·강수대 참고" }
+      { key: "ecmwf_ifs025", name: "ECMWF IFS (유럽중기센터)", weight: 0.295, reason: "중위도·한반도 종관 기압계 강점" },
+      { key: "ukmo_seamless", name: "영국 기상청 (UKMO)", weight: 0.257, reason: "해상·편서풍 기단 유입 포착" },
+      { key: "gfs_seamless", name: "미국 기상청 (NOAA GFS)", weight: 0.196, reason: "대규모 상층 기압골 변동성 추적" },
+      { key: "icon_seamless", name: "독일 기상청 (DWD ICON)", weight: 0.135, reason: "단기 기온·바람장 정밀 보정" },
+      { key: "jma_seamless", name: "일본 기상청 (JMA)", weight: 0.117, reason: "동아시아 계절풍·강수대 참고" }
     ];
 
     const state = {
@@ -387,7 +387,7 @@
           return {
             rank: idx + 1,
             source: m.name,
-            weight_pct: Math.round(m.weight * 100),
+            weight_pct: Math.round(m.weight * 1000) / 10,
             today: tdTemps.length ? `${Math.min(...tdTemps).toFixed(1)}~${Math.max(...tdTemps).toFixed(1)}℃` : "-",
             tomorrow: tmTemps.length ? `${Math.min(...tmTemps).toFixed(1)}~${Math.max(...tmTemps).toFixed(1)}℃` : "-",
             tomorrow_rain: (tmProbs.length || tmRains.length)
@@ -594,12 +594,12 @@
         </div>`;
       } else {
         tabHtml = `<div class="card">
-          <div class="section-head"><div><div class="section-title">🔍 5개 기관 교차검증 비교</div><div class="section-sub">실황 보정 가중치 반영</div></div></div>
+          <div class="section-head"><div><div class="section-title">🔍 5개 기관 교차검증 비교</div><div class="section-sub">2026-12-13 08:19 KST 실황 보정(4회차) 반영 · 12/16 최종 보정 예정</div></div></div>
           <div class="table-wrap"><table><thead><tr><th>가중치</th><th class="td-left">기관 / 모델</th><th>오늘 범위</th><th>내일 범위</th><th>내일 강수</th><th class="td-left">특징</th></tr></thead><tbody>
             ${d.cross_check.map(c => `<tr><td><strong>${c.weight_pct}%</strong></td><td class="td-left"><strong>${esc(c.source)}</strong></td><td>${esc(c.today)}</td><td>${esc(c.tomorrow)}</td><td>${esc(c.tomorrow_rain)}</td><td class="td-left" style="color:var(--muted)">${esc(c.reason)}</td></tr>`).join("")}
           </tbody></table></div>
           <ul class="note-list">
-            <li>가중치 기준: 2026-12-12 기준 고정값 (ECMWF 31% · UKMO 24% · GFS 17% · ICON 15% · JMA 13%) — 12/16 최종 보정 후 갱신 예정</li>
+            <li>가중치 기준: 2026-12-13 08:19 KST 실황 보정값(4회차 누적 · ECMWF 29.5% · UKMO 25.7% · GFS 19.6% · ICON 13.5% · JMA 11.7%) — 매일 2회(08:15·20:15) 자동 갱신되며 12/16 최종 보정 예정입니다. (16일 이후에도 실제 날씨와 차이가 크면 계속 보정합니다.)</li>
             <li>독립 웹 버전은 별도 서버 없이 브라우저가 Open-Meteo 5개 기상 모델과 대기질 API를 직접 조회합니다.</li>
           </ul>
         </div>`;
