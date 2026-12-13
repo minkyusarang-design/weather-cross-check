@@ -194,19 +194,25 @@
   </div>
 
   <script>
+    // bias: 청주 관측소 실황 대비 4회차 평균 기온 편향(실측−모델예측) × 감쇠·상한을 적용한 값.
+    // 앱(weights.json의 bias_eff_c)과 같은 숫자를 쓴다 — 한쪽만 고치지 않는다.
     const MODELS = [
-      { key: "ecmwf_ifs025", name: "ECMWF IFS (유럽중기센터)", weight: 0.295, reason: "중위도·한반도 종관 기압계 강점" },
-      { key: "ukmo_seamless", name: "영국 기상청 (UKMO)", weight: 0.257, reason: "해상·편서풍 기단 유입 포착" },
-      { key: "gfs_seamless", name: "미국 기상청 (NOAA GFS)", weight: 0.196, reason: "대규모 상층 기압골 변동성 추적" },
-      { key: "icon_seamless", name: "독일 기상청 (DWD ICON)", weight: 0.135, reason: "단기 기온·바람장 정밀 보정" },
-      { key: "jma_seamless", name: "일본 기상청 (JMA)", weight: 0.117, reason: "동아시아 계절풍·강수대 참고" }
+      { key: "ecmwf_ifs025", name: "ECMWF IFS (유럽중기센터)", weight: 0.295, bias: 1.41, reason: "중위도·한반도 종관 기압계 강점" },
+      { key: "ukmo_seamless", name: "영국 기상청 (UKMO)", weight: 0.257, bias: 0.99, reason: "해상·편서풍 기단 유입 포착" },
+      { key: "gfs_seamless", name: "미국 기상청 (NOAA GFS)", weight: 0.196, bias: 0.92, reason: "대규모 상층 기압골 변동성 추적" },
+      { key: "icon_seamless", name: "독일 기상청 (DWD ICON)", weight: 0.135, bias: 1.20, reason: "단기 기온·바람장 정밀 보정" },
+      { key: "jma_seamless", name: "일본 기상청 (JMA)", weight: 0.117, bias: 2.50, reason: "동아시아 계절풍·강수대 참고" }
     ];
+
+    // 학습된 원시 편향(감쇠 전)은 CALIB.bias 문구에만 쓴다
+    const BIAS_FORMULA = "실측−모델예측 4회차 평균 × 감쇠 0.75 · 상한 ±2.5℃";
 
     // 앱(weights.json)의 최신 실황 보정 회차와 맞춰 두는 값
     const CALIB = {
       round: 4,
       updated: "2026-12-13 08:19",
       mae: "GFS 1.23℃ · UKMO 1.32℃ · ICON 1.60℃ · ECMWF 1.88℃ · JMA 4.35℃",
+      bias: "ECMWF +1.88→+1.41℃ · UKMO +1.32→+0.99℃ · GFS +1.23→+0.92℃ · ICON +1.60→+1.20℃ · JMA +4.35→+2.50℃",
       plan: "12/16 20:15 최종 보정 예정 · 16일 이후에도 실제 날씨와 차이가 크면 계속 보정합니다"
     };
 
@@ -266,6 +272,17 @@
       const wSum = valid.reduce((a, b) => a + b[1], 0);
       const val = valid.reduce((a, b) => a + b[0] * b[1], 0) / wSum;
       return Number(val.toFixed(decimals));
+    }
+
+    // 모델 기온에 그 모델의 실황 기반 편향 보정을 더한 값 (표본 없는 모델은 0)
+    function mTemp(h, m, i) {
+      const v = h[`temperature_2m_${m.key}`]?.[i];
+      return v == null ? null : v + (m.bias || 0);
+    }
+
+    function mFeels(h, m, i) {
+      const v = h[`apparent_temperature_${m.key}`]?.[i];
+      return v == null ? null : v + (m.bias || 0);
     }
 
     // ---- 신뢰도: 앱(app.py)과 같은 기준 — 5개 기관 기온 편차·강수 일치율 + 예보 지평
@@ -490,8 +507,8 @@
         for (let i = startIdx; i < Math.min(startIdx + 36, times.length); i++) {
           const ts = times[i];
           const hr = ts.slice(11, 13);
-          const temp = weightedAvg(MODELS.map(m => [h[`temperature_2m_${m.key}`]?.[i], m.weight]), 1);
-          const feels = weightedAvg(MODELS.map(m => [h[`apparent_temperature_${m.key}`]?.[i], m.weight]), 1);
+          const temp = weightedAvg(MODELS.map(m => [mTemp(h, m, i), m.weight]), 1);
+          const feels = weightedAvg(MODELS.map(m => [mFeels(h, m, i), m.weight]), 1);
           const prob = Math.round(weightedAvg(MODELS.map(m => [h[`precipitation_probability_${m.key}`]?.[i], m.weight]), 0) || 0);
           const rain = weightedAvg(MODELS.map(m => [h[`precipitation_${m.key}`]?.[i], m.weight]), 1) || 0;
           const snow = weightedAvg(MODELS.map(m => [h[`snowfall_${m.key}`]?.[i], m.weight]), 1) || 0;
@@ -500,7 +517,7 @@
           const wdir = h[`wind_direction_10m_ecmwf_ifs025`]?.[i] ?? h[`wind_direction_10m_gfs_seamless`]?.[i];
           const wcode = h[`weather_code_ecmwf_ifs025`]?.[i] ?? h[`weather_code_gfs_seamless`]?.[i] ?? 2;
           const info = wmoInfo(wcode, prob, rain);
-          const mTemps = MODELS.map(m => h[`temperature_2m_${m.key}`]?.[i]).filter(v => v != null);
+          const mTemps = MODELS.map(m => mTemp(h, m, i)).filter(v => v != null);
           const mProbs = MODELS.map(m => h[`precipitation_probability_${m.key}`]?.[i]).filter(v => v != null);
           hourly36.push({
             ts, hour_label: hr + "시", date_short: ts.slice(5, 10).replace("-", "/"),
@@ -548,7 +565,7 @@
           const idxs = dayMap[dk];
           const tList = [], pList = [], rList = [], sList = [], slots = [];
           for (const i of idxs) {
-            const t = weightedAvg(MODELS.map(m => [h[`temperature_2m_${m.key}`]?.[i], m.weight]), 1);
+            const t = weightedAvg(MODELS.map(m => [mTemp(h, m, i), m.weight]), 1);
             const p = Math.round(weightedAvg(MODELS.map(m => [h[`precipitation_probability_${m.key}`]?.[i], m.weight]), 0) || 0);
             const r = weightedAvg(MODELS.map(m => [h[`precipitation_${m.key}`]?.[i], m.weight]), 1) || 0;
             const sn = weightedAvg(MODELS.map(m => [h[`snowfall_${m.key}`]?.[i], m.weight]), 1) || 0;
@@ -599,8 +616,8 @@
         const tomIdxs = tomKey ? dayMap[tomKey] : [];
         const todayIdxs = dayMap[todayKey] || [];
         const crossCheck = MODELS.map((m, idx) => {
-          const tdTemps = todayIdxs.map(i => h[`temperature_2m_${m.key}`]?.[i]).filter(v => v != null);
-          const tmTemps = tomIdxs.map(i => h[`temperature_2m_${m.key}`]?.[i]).filter(v => v != null);
+          const tdTemps = todayIdxs.map(i => mTemp(h, m, i)).filter(v => v != null);
+          const tmTemps = tomIdxs.map(i => mTemp(h, m, i)).filter(v => v != null);
           const tmProbs = tomIdxs.map(i => h[`precipitation_probability_${m.key}`]?.[i]).filter(v => v != null);
           const tmRains = tomIdxs.map(i => h[`precipitation_${m.key}`]?.[i]).filter(v => v != null);
           return {
@@ -822,13 +839,15 @@
         </div>`;
       } else {
         tabHtml = `<div class="card">
-          <div class="section-head"><div><div class="section-title">🔍 5개 기관 교차검증 비교</div><div class="section-sub">${CALIB.updated} KST 실황 보정(${CALIB.round}회차) 반영 · 12/16 최종 보정 예정</div></div></div>
+          <div class="section-head"><div><div class="section-title">🔍 5개 기관 교차검증 비교</div><div class="section-sub">${CALIB.updated} KST 실황 보정(${CALIB.round}회차) · 기온 편향 보정 반영 · 12/16 최종 보정 예정</div></div></div>
           <div class="table-wrap"><table><thead><tr><th>가중치</th><th class="td-left">기관 / 모델</th><th>오늘 범위</th><th>내일 범위</th><th>내일 강수</th><th class="td-left">특징</th></tr></thead><tbody>
             ${d.cross_check.map(c => `<tr><td><strong>${c.weight_pct}%</strong></td><td class="td-left"><strong>${esc(c.source)}</strong></td><td>${esc(c.today)}</td><td>${esc(c.tomorrow)}</td><td>${esc(c.tomorrow_rain)}</td><td class="td-left" style="color:var(--muted)">${esc(c.reason)}</td></tr>`).join("")}
           </tbody></table></div>
           <ul class="note-list">
             <li>가중치 기준: ${CALIB.updated} KST 실황 보정값(${CALIB.round}회차 누적 · ECMWF 29.5% · UKMO 25.7% · GFS 19.6% · ICON 13.5% · JMA 11.7%) — 매일 2회(08:15·20:15) 자동 갱신됩니다. ${CALIB.plan}</li>
             <li>누적 오차 성적표(MAE · ${CALIB.round}회차): ${CALIB.mae}</li>
+            <li>청주 관측소 실측 기준 기온 편향 보정(${CALIB.round}회차 누적) 반영 · 다른 지역 조회 시 지역 특성에 따라 미세 차이가 있을 수 있음</li>
+            <li>기온 편향 보정값(${BIAS_FORMULA}): ${CALIB.bias} — 현재·시간별·주간 기온 계산과 체감온도에 같은 값만큼 반영</li>
             <li>독립 웹 버전은 별도 서버 없이 브라우저가 Open-Meteo 5개 기상 모델과 대기질 API를 직접 조회합니다.</li>
           </ul>
         </div>`;
