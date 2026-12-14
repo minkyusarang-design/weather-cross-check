@@ -194,25 +194,25 @@
   </div>
 
   <script>
-    // bias: 청주 관측소 실황 대비 7회차 평균 기온 편향(실측−모델예측) × 감쇠·상한을 적용한 값.
+    // bias: 청주 관측소 실황 대비 8회차 평균 기온 편향(실측−모델예측) × 감쇠·상한을 적용한 값.
     // 앱(weights.json의 bias_eff_c)과 같은 숫자를 쓴다 — 한쪽만 고치지 않는다.
     const MODELS = [
-      { key: "ecmwf_ifs025", name: "ECMWF IFS (유럽중기센터)", weight: 0.265, bias: 1.27, reason: "중위도·한반도 종관 기압계 강점" },
-      { key: "ukmo_seamless", name: "영국 기상청 (UKMO)", weight: 0.262, bias: 0.91, reason: "해상·편서풍 기단 유입 포착" },
-      { key: "gfs_seamless", name: "미국 기상청 (NOAA GFS)", weight: 0.204, bias: 0.93, reason: "대규모 상층 기압골 변동성 추적" },
-      { key: "icon_seamless", name: "독일 기상청 (DWD ICON)", weight: 0.165, bias: 1.06, reason: "단기 기온·바람장 정밀 보정" },
-      { key: "jma_seamless", name: "일본 기상청 (JMA)", weight: 0.104, bias: 2.50, reason: "동아시아 계절풍·강수대 참고" }
+      { key: "ecmwf_ifs025", name: "ECMWF IFS (유럽중기센터)", weight: 0.250, bias: 1.27, reason: "중위도·한반도 종관 기압계 강점" },
+      { key: "ukmo_seamless", name: "영국 기상청 (UKMO)", weight: 0.271, bias: 0.84, reason: "해상·편서풍 기단 유입 포착" },
+      { key: "gfs_seamless", name: "미국 기상청 (NOAA GFS)", weight: 0.208, bias: 0.92, reason: "대규모 상층 기압골 변동성 추적" },
+      { key: "icon_seamless", name: "독일 기상청 (DWD ICON)", weight: 0.174, bias: 1.02, reason: "단기 기온·바람장 정밀 보정" },
+      { key: "jma_seamless", name: "일본 기상청 (JMA)", weight: 0.097, bias: 2.50, reason: "동아시아 계절풍·강수대 참고" }
     ];
 
     // 학습된 원시 편향(감쇠 전)은 CALIB.bias 문구에만 쓴다
-    const BIAS_FORMULA = "실측−모델예측 7회차 평균 × 감쇠 0.75 · 상한 ±2.5℃";
+    const BIAS_FORMULA = "실측−모델예측 8회차 평균 × 감쇠 0.75 · 상한 ±2.5℃";
 
     // 앱(weights.json)의 최신 실황 보정 회차와 맞춰 두는 값
     const CALIB = {
-      round: 7,
-      updated: "2026-12-14 20:22",
-      mae: "UKMO 1.21℃ · GFS 1.24℃ · ICON 1.41℃ · ECMWF 1.70℃ · JMA 3.74℃",
-      bias: "ECMWF +1.70→+1.27℃ · UKMO +1.21→+0.91℃ · GFS +1.24→+0.93℃ · ICON +1.41→+1.06℃ · JMA +3.74→+2.50℃",
+      round: 8,
+      updated: "2026-12-15 08:18",
+      mae: "UKMO 1.13℃ · GFS 1.23℃ · ICON 1.36℃ · ECMWF 1.69℃ · JMA 3.79℃",
+      bias: "ECMWF +1.69→+1.27℃ · UKMO +1.12→+0.84℃ · GFS +1.23→+0.92℃ · ICON +1.36→+1.02℃ · JMA +3.79→+2.50℃",
       plan: "12/16 20:15 최종 보정 예정 · 16일 이후에도 실제 날씨와 차이가 크면 계속 보정합니다"
     };
 
@@ -866,7 +866,7 @@
             ${d.cross_check.map(c => `<tr><td><strong>${c.weight_pct}%</strong></td><td class="td-left"><strong>${esc(c.source)}</strong></td><td>${esc(c.today)}</td><td>${esc(c.tomorrow)}</td><td>${esc(c.tomorrow_rain)}</td><td class="td-left" style="color:var(--muted)">${esc(c.reason)}</td></tr>`).join("")}
           </tbody></table></div>
           <ul class="note-list">
-            <li>가중치 기준: ${CALIB.updated} KST 실황 보정값(${CALIB.round}회차 누적 · ECMWF 26.5% · UKMO 26.2% · GFS 20.4% · ICON 16.5% · JMA 10.4%) — 매일 2회(08:15·20:15) 자동 갱신됩니다. ${CALIB.plan}</li>
+            <li>가중치 기준: ${CALIB.updated} KST 실황 보정값(${CALIB.round}회차 누적 · UKMO 27.1% · ECMWF 25.0% · GFS 20.8% · ICON 17.4% · JMA 9.7%) — 매일 2회(08:15·20:15) 자동 갱신됩니다. ${CALIB.plan}</li>
             <li>누적 오차 성적표(MAE · ${CALIB.round}회차): ${CALIB.mae}</li>
             <li>청주 관측소 실측 기준 기온 편향 보정(${CALIB.round}회차 누적) 반영 · 다른 지역 조회 시 지역 특성에 따라 미세 차이가 있을 수 있음</li>
             <li>기온 편향 보정값(${BIAS_FORMULA}): ${CALIB.bias} — 현재·시간별·주간 기온 계산과 체감온도에 같은 값만큼 반영</li>
