@@ -124,6 +124,17 @@
   .stat.web .v small{font-size:10.5px; color:#7f97ad}
   .stat.web.stale .v{color:#c9b184}
   .stat.web.stale .k{color:#b09a6f}
+  /* 좁은 화면: 숫자 칸을 좁히지 않도록 공유웹은 한 줄짜리 조용한 줄로 내린다 */
+  @media (max-width:560px){
+    .stats{flex-wrap:wrap; row-gap:6px}
+    .stat.web{
+      flex:1 1 100%; min-width:0; margin:0; padding:1px 3px 0; border:0; border-radius:0; background:none;
+      flex-direction:row; align-items:baseline; justify-content:flex-end; gap:6px;
+    }
+    .stat.web .k{font-size:10.5px}
+    .stat.web .v{font-size:13px; font-weight:800}
+    .stat.web .v small{font-size:10px}
+  }
 
   /* ───────── tab bar ───────── */
   .tabbar{
