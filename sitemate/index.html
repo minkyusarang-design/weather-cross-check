@@ -17,7 +17,7 @@
 <meta name="twitter:title" content="(주)에스비테크 청주 현장 · 공도구 및 자재 현황">
 <meta name="twitter:description" content="공도구 불출·반납 및 자재 입출고 실시간 현황판 (보기 전용)">
 <meta name="twitter:image" content="https://minkyusarang-design.github.io/weather-cross-check/sitemate/og-banner.png">
-<meta http-equiv="refresh" content="0; url=https://pickle.com/m/a9wqYQSv3NYj_pwPO0a0xQ">
+<noscript><meta http-equiv="refresh" content="1; url=https://pickle.com/m/a9wqYQSv3NYj_pwPO0a0xQ"></noscript>
 <title>(주)에스비테크 청주 현장 · 공도구 및 자재 현황</title>
 <meta name="description" content="공도구 불출·반납 및 자재 입출고 실시간 현황판 (보기 전용)">
 <meta name="theme-color" content="#0f1b2e">
@@ -140,12 +140,54 @@
   <script>
     (function () {
       var target = "https://pickle.com/m/a9wqYQSv3NYj_pwPO0a0xQ";
-      // OG 메타 태그가 모두 파싱된 뒤(문서 로드 완료 시점)에 이동한다.
-      if (document.readyState === "complete") {
+      /* 접속 수 카운터 — 이 웹 입구로 들어온 사람만 센다. */
+      var counter = "https://abacus.jasoncameron.dev/hit/sbtech-cheongju-sitemate-2026/webvisits-k9x4m7q";
+      var moved = false;
+
+      function go() {
+        if (moved) return;
+        moved = true;
         location.replace(target);
-      } else {
-        window.addEventListener("load", function () { location.replace(target); });
       }
+
+      /* 카톡·페북·트위터·슬랙·검색엔진 같은 미리보기 봇이 썸네일을 긁으러 올 때는 세지 않는다.
+         (카카오톡 안에서 링크를 누른 사람의 UA 에 들어 있는 KAKAOTALK 은 봇이 아니므로 그대로 센다) */
+      function isBot() {
+        var ua = (navigator.userAgent || "").toLowerCase();
+        if (!ua) return true;
+        return /(bot\b|crawler|spider|crawl|scrap|preview|embedly|facebookexternalhit|facebookcatalog|twitterbot|slackbot|telegrambot|discordbot|whatsapp|linkedinbot|pinterest|vkshare|w3c_validator|headlesschrome|phantomjs|lighthouse|pagespeed|feedfetcher|semrush|ahrefs|mj12|dotbot|petalbot|bytespider|ccbot|gptbot|claudebot|perplexity|anthropic|oai-searchbot|chatgpt|bingbot|bingpreview|googlebot|adsbot|mediapartners|duckduckbot|applebot|yandex|baiduspider|seznambot|sogou|exabot|qwant|yeti|slurp|curl\/|wget|python-requests|httpclient|okhttp|go-http-client|java\/|libwww|node-fetch|axios)/.test(ua);
+      }
+
+      // 봇은 세지 않고 바로 넘긴다(OG 미리보기용).
+      if (isBot()) {
+        go();
+        return;
+      }
+
+      // 사람 브라우저일 때만 +1 핑. keepalive 라서 곧바로 페이지를 떠나도 요청은 살아 남는다.
+      var pingStart = Date.now();
+      var pingDone = false;
+      function markDone() { pingDone = true; }
+      try {
+        fetch(counter, { mode: "cors", cache: "no-store", keepalive: true, credentials: "omit" })
+          .then(markDone, markDone);
+      } catch (e) {
+        markDone();
+      }
+
+      // 핑이 뜬 것을 보고 최대 300ms(체감 지연 없음) 안에 넘어간다. 문서 로드가 늦으면 바로 넘긴다.
+      function tick() {
+        if (pingDone || Date.now() - pingStart >= 300) { go(); return; }
+        setTimeout(tick, 25);
+      }
+
+      if (document.readyState === "complete") {
+        tick();
+      } else {
+        window.addEventListener("load", tick);
+      }
+      // 어떤 경우에도 1.5초 안에는 넘어간다(안전장치).
+      setTimeout(go, 1500);
     })();
   </script>
 </body>
