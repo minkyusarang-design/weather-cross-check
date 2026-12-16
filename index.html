@@ -4,10 +4,10 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>에스비테크 현장 및 생활 날씨</title>
-  <meta name="description" content="ECMWF·영국·일본·미국·독일 5개 기상 모델 교차검증! 내 위치(GPS)와 전국 동네 실시간 날씨·주간 2시간 예보" />
+  <meta name="description" content="ECMWF·영국·미국·독일 4개 기상 모델 교차검증! 내 위치(GPS)와 전국 동네 실시간 날씨·주간 2시간 예보" />
   <meta property="og:type" content="website" />
   <meta property="og:title" content="에스비테크 현장 및 생활 날씨" />
-  <meta property="og:description" content="내 위치(GPS)나 동네 검색으로 5개 기상 모델 교차검증 예보를 바로 확인하세요." />
+  <meta property="og:description" content="내 위치(GPS)나 동네 검색으로 4개 기상 모델 교차검증 예보를 바로 확인하세요." />
   <meta property="og:image" content="https://minkyusarang-design.github.io/weather-cross-check/og-banner.png" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
@@ -196,12 +196,13 @@
   <script>
     // bias: 청주 관측소 실황 대비 11회차 평균 기온 편향(실측−모델예측) × 감쇠·상한을 적용한 값.
     // 앱(weights.json의 bias_eff_c)과 같은 숫자를 쓴다 — 한쪽만 고치지 않는다.
+    // 앱(weights.json의 bias_eff_c)과 같은 숫자를 쓴다 — 한쪽만 고치지 않는다.
+    // 2026-12-16 11회차: JMA(일본 기상청)는 누적 MAE 3.84℃로 오차가 가장 커서 빼고, 4개 모델 가중치를 합계 1.000으로 재정규화했다.
     const MODELS = [
-      { key: "ecmwf_ifs025", name: "ECMWF IFS (유럽중기센터)", weight: 0.237, bias: 1.46, reason: "중위도·한반도 종관 기압계 강점" },
-      { key: "ukmo_seamless", name: "영국 기상청 (UKMO)", weight: 0.260, bias: 1.10, reason: "해상·편서풍 기단 유입 포착" },
-      { key: "gfs_seamless", name: "미국 기상청 (NOAA GFS)", weight: 0.199, bias: 1.25, reason: "대규모 상층 기압골 변동성 추적" },
-      { key: "icon_seamless", name: "독일 기상청 (DWD ICON)", weight: 0.206, bias: 1.16, reason: "단기 기온·바람장 정밀 보정" },
-      { key: "jma_seamless", name: "일본 기상청 (JMA)", weight: 0.098, bias: 2.50, reason: "동아시아 계절풍·강수대 참고" }
+      { key: "ecmwf_ifs025", name: "ECMWF IFS (유럽중기센터)", weight: 0.263, bias: 1.46, reason: "중위도·한반도 종관 기압계 강점" },
+      { key: "ukmo_seamless", name: "영국 기상청 (UKMO)", weight: 0.288, bias: 1.10, reason: "해상·편서풍 기단 유입 포착" },
+      { key: "gfs_seamless", name: "미국 기상청 (NOAA GFS)", weight: 0.221, bias: 1.25, reason: "대규모 상층 기압골 변동성 추적" },
+      { key: "icon_seamless", name: "독일 기상청 (DWD ICON)", weight: 0.228, bias: 1.16, reason: "단기 기온·바람장 정밀 보정" }
     ];
 
     // 학습된 원시 편향(감쇠 전)은 CALIB.bias 문구에만 쓴다
@@ -211,8 +212,9 @@
     const CALIB = {
       round: 11,
       updated: "2026-12-16 20:18",
-      mae: "UKMO 1.47℃ · ICON 1.54℃ · GFS 1.67℃ · ECMWF 1.96℃ · JMA 3.84℃",
-      bias: "ECMWF +1.95→+1.46℃ · UKMO +1.47→+1.10℃ · GFS +1.67→+1.25℃ · ICON +1.54→+1.16℃ · JMA +3.84→+2.50℃",
+      mae: "UKMO 1.47℃ · ICON 1.54℃ · GFS 1.67℃ · ECMWF 1.96℃",
+      bias: "ECMWF +1.95→+1.46℃ · UKMO +1.47→+1.10℃ · GFS +1.67→+1.25℃ · ICON +1.54→+1.16℃",
+      excluded: "JMA(일본 기상청)는 11회차 실황 보정 결과 오차(MAE 3.84℃)가 가장 커서 제외했습니다.",
       plan: "12/16 최종 보정 반영 · 실황과 차이가 크면 추가 보정 예정"
     };
 
@@ -291,13 +293,13 @@
       return v == null ? null : v + (m.bias || 0);
     }
 
-    // ---- 신뢰도: 앱(app.py)과 같은 기준 — 5개 기관 기온 편차·강수 일치율 + 예보 지평
+    // ---- 신뢰도: 앱(app.py)과 같은 기준 — 4개 기관 기온 편차·강수 일치율 + 예보 지평
     function reliabilityOf(offset, temps, probs) {
       if (!temps || temps.length < 1) return { emoji: "🔴", level: "매우 낮음", reason: "데이터 부족" };
       const tSpread = temps.length >= 2 ? Math.max(...temps) - Math.min(...temps) : 0;
       const pSpread = probs.length >= 2 ? Math.max(...probs) - Math.min(...probs) : 0;
       if (offset < 24 && tSpread <= 2.5 && pSpread <= 25) {
-        return { emoji: "🟢", level: "높음", reason: "24h 이내·5개 기관 일치" };
+        return { emoji: "🟢", level: "높음", reason: "24h 이내·4개 기관 일치" };
       }
       if (offset < 24) {
         return { emoji: "🟡", level: "보통", reason: `모델 편차(기온 ${tSpread.toFixed(1)}℃·강수 ${Math.round(pSpread)}%p)` };
@@ -497,7 +499,7 @@
 
     async function fetchWeather(lat, lon, placeLabel, mode) {
       state.loading = true;
-      state.statusMsg = "5개 기상 모델 데이터를 교차검증하는 중...";
+      state.statusMsg = "4개 기상 모델 데이터를 교차검증하는 중...";
       render();
       try {
         const modelStr = MODELS.map(m => m.key).join(",");
@@ -831,7 +833,7 @@
         const sel = list[state.selectedIdx] || list[0];
         tabHtml = `<div class="card">
           <div class="section-head">
-            <div><div class="section-title">⏱️ 시간별 예보 (5개 기관 합의)</div><div class="section-sub">점 터치 시 상세 확인</div></div>
+            <div><div class="section-title">⏱️ 시간별 예보 (4개 기관 합의)</div><div class="section-sub">점 터치 시 상세 확인</div></div>
             <div class="chip-row">
               <button class="chip ${state.hourFilter === 24 ? "active" : ""}" onclick="state.hourFilter=24;state.selectedIdx=0;render()">24시간</button>
               <button class="chip ${state.hourFilter === 36 ? "active" : ""}" onclick="state.hourFilter=36;state.selectedIdx=0;render()">36시간</button>
@@ -843,7 +845,7 @@
             ${list.map(h => `<tr class="${h.is_midnight ? "midnight" : ""}"><td title="${esc((h.rel && h.rel.reason) || "")}" style="white-space:nowrap">${(h.rel && h.rel.emoji) || ""} ${esc((h.rel && h.rel.level) || "-")}</td><td><strong>${esc(h.hour_label)}</strong></td><td>${h.icon} ${esc(h.cond_ko)}</td><td><strong>${h.temp_c}℃</strong></td><td>${h.feels_c}℃</td><td>${h.prob_pct}%</td><td>${h.rain_mm}mm</td><td>${esc(h.wind_dir)} ${h.wind_ms}m/s</td></tr>`).join("")}
           </tbody></table></div>
           <ul class="note-list">
-            <li>신뢰도는 5개 기관의 기온 편차와 강수 일치율로 판정합니다 — 🟢 높음(24h 이내·기관 일치) · 🟡 보통(편차 있음) · 🟠 낮음(24h 이후 기압계 변동) · 🔴 매우 낮음</li>
+            <li>신뢰도는 4개 기관의 기온 편차와 강수 일치율로 판정합니다 — 🟢 높음(24h 이내·기관 일치) · 🟡 보통(편차 있음) · 🟠 낮음(24h 이후 기압계 변동) · 🔴 매우 낮음</li>
           </ul>
         </div>`;
       } else if (state.tab === "weekly") {
@@ -861,16 +863,17 @@
         </div>`;
       } else {
         tabHtml = `<div class="card">
-          <div class="section-head"><div><div class="section-title">🔍 5개 기관 교차검증 비교</div><div class="section-sub">${CALIB.updated} KST 최종 실황 보정(${CALIB.round}회차) · 기온 편향 보정 반영 · 실황과 차이가 크면 추가 보정 예정</div></div></div>
+          <div class="section-head"><div><div class="section-title">🔍 4개 기관 교차검증 비교</div><div class="section-sub">${CALIB.updated} KST 최종 실황 보정(${CALIB.round}회차) · 기온 편향 보정 반영 · 실황과 차이가 크면 추가 보정 예정</div></div></div>
           <div class="table-wrap"><table><thead><tr><th>가중치</th><th class="td-left">기관 / 모델</th><th>오늘 범위</th><th>내일 범위</th><th>내일 강수</th><th class="td-left">특징</th></tr></thead><tbody>
             ${d.cross_check.map(c => `<tr><td><strong>${c.weight_pct}%</strong></td><td class="td-left"><strong>${esc(c.source)}</strong></td><td>${esc(c.today)}</td><td>${esc(c.tomorrow)}</td><td>${esc(c.tomorrow_rain)}</td><td class="td-left" style="color:var(--muted)">${esc(c.reason)}</td></tr>`).join("")}
           </tbody></table></div>
           <ul class="note-list">
-            <li>가중치 기준: ${CALIB.updated} KST 최종 실황 보정값(${CALIB.round}회차 누적 · UKMO 26.0% · ECMWF 23.7% · ICON 20.6% · GFS 19.9% · JMA 9.8%) · ${CALIB.plan}</li>
+            <li>가중치 기준: ${CALIB.updated} KST 최종 실황 보정값(${CALIB.round}회차 누적 · UKMO 28.8% · ECMWF 26.3% · ICON 22.8% · GFS 22.1%) · ${CALIB.plan}</li>
+            <li>🚫 ${CALIB.excluded}</li>
             <li>누적 오차 성적표(MAE · ${CALIB.round}회차): ${CALIB.mae}</li>
             <li>청주 관측소 실측 기준 기온 편향 보정(${CALIB.round}회차 누적) 반영 · 다른 지역 조회 시 지역 특성에 따라 미세 차이가 있을 수 있음</li>
             <li>기온 편향 보정값(${BIAS_FORMULA}): ${CALIB.bias} — 현재·시간별·주간 기온 계산과 체감온도에 같은 값만큼 반영</li>
-            <li>독립 웹 버전은 별도 서버 없이 브라우저가 Open-Meteo 5개 기상 모델과 대기질 API를 직접 조회합니다.</li>
+            <li>독립 웹 버전은 별도 서버 없이 브라우저가 Open-Meteo 4개 기상 모델과 대기질 API를 직접 조회합니다.</li>
           </ul>
         </div>`;
       }
@@ -924,11 +927,11 @@
           <button class="tab-btn ${state.tab === "models" ? "active" : ""}" onclick="state.tab='models';render()">🔍 기관 비교</button>
         </div>
         ${tabHtml}
-        <div class="footer">Data: Open-Meteo (ECMWF · UKMO · GFS · ICON · JMA) & OpenStreetMap Nominatim</div>
+        <div class="footer">Data: Open-Meteo (ECMWF · UKMO · GFS · ICON) & OpenStreetMap Nominatim</div>
       `;
     }
 
-    // 열자마자: 앱과 동일하게 기본 위치(외북동) 화면을 즉시 띄우고, 지연 0으로 5개 모델+대기질을 병렬 갱신한다.
+    // 열자마자: 앱과 동일하게 기본 위치(외북동) 화면을 즉시 띄우고, 지연 0으로 4개 모델+대기질을 병렬 갱신한다.
     (function boot() {
       const saved = loadLast();
       if (saved && saved.mode === "default" && saved.place === DEFAULT_LOC.place) {
@@ -939,5 +942,5 @@
     })();
   </script>
 </body>
-<!-- build: 2026-12-15T20:19 -->
+<!-- build: 2026-12-16T20:30 -->
 </html>
