@@ -1,0 +1,41 @@
+{
+  "updated_kst": "2026-12-16 20:18",
+  "samples": 11,
+  "weights": {
+    "ecmwf": 0.2357,
+    "ukmo": 0.2586,
+    "apple": 0.1035,
+    "gfs": 0.1973,
+    "icon": 0.2049
+  },
+  "mae_c": {
+    "ecmwf": 1.955,
+    "ukmo": 1.473,
+    "apple": null,
+    "gfs": 1.673,
+    "icon": 1.536
+  },
+  "bias_c": {
+    "ecmwf": 1.95,
+    "ukmo": 1.47,
+    "apple": null,
+    "gfs": 1.67,
+    "icon": 1.54
+  },
+  "bias_eff_c": {
+    "ecmwf": 1.46,
+    "ukmo": 1.1,
+    "apple": 0.0,
+    "gfs": 1.25,
+    "icon": 1.16
+  },
+  "bias_formula": "bias_eff = clamp(bias × 0.75, ±2.5)",
+  "excluded_models": {
+    "jma": {
+      "name": "JMA (일본 기상청)",
+      "mae_c": 3.836,
+      "bias_c": 3.84,
+      "note": "11회차 실황 보정 결과 오차(MAE 3.84℃)가 가장 커서 화면·가중 합산에서 제외(2026-12-16)"
+    }
+  }
+}

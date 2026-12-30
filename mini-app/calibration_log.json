@@ -1,0 +1,156 @@
+[
+  {
+    "ts_kst": "2026-12-12 00:22",
+    "obs_station": null,
+    "obs_time": null,
+    "obs_temp_c": 5.1,
+    "preds": {
+      "ecmwf": 2.4,
+      "ukmo": 2.4,
+      "jma": 1.0,
+      "apple": null,
+      "gfs": 4.0,
+      "icon": 3.8
+    }
+  },
+  {
+    "ts_kst": "2026-12-12 08:17",
+    "obs_station": null,
+    "obs_time": null,
+    "obs_temp_c": 3.0,
+    "preds": {
+      "ecmwf": 1.4,
+      "ukmo": 2.6,
+      "jma": -1.6,
+      "apple": null,
+      "gfs": 1.4,
+      "icon": 1.8
+    }
+  },
+  {
+    "ts_kst": "2026-12-12 20:16",
+    "obs_station": null,
+    "obs_time": null,
+    "obs_temp_c": 5.5,
+    "preds": {
+      "ecmwf": 2.7,
+      "ukmo": 3.7,
+      "jma": 1.4,
+      "apple": null,
+      "gfs": 3.8,
+      "icon": 3.0
+    }
+  },
+  {
+    "ts_kst": "2026-12-13 08:19",
+    "obs_station": null,
+    "obs_time": null,
+    "obs_temp_c": 4.5,
+    "preds": {
+      "ecmwf": 4.1,
+      "ukmo": 4.1,
+      "jma": -0.1,
+      "apple": null,
+      "gfs": 4.0,
+      "icon": 3.1
+    }
+  },
+  {
+    "ts_kst": "2026-12-13 20:19",
+    "obs_station": null,
+    "obs_time": null,
+    "obs_temp_c": 7.0,
+    "preds": {
+      "ecmwf": 5.9,
+      "ukmo": 6.1,
+      "jma": 4.2,
+      "apple": null,
+      "gfs": 6.7,
+      "icon": 6.2
+    }
+  },
+  {
+    "ts_kst": "2026-12-14 08:20",
+    "obs_station": null,
+    "obs_time": null,
+    "obs_temp_c": 6.3,
+    "preds": {
+      "ecmwf": 5.9,
+      "ukmo": 6.0,
+      "jma": 3.5,
+      "apple": null,
+      "gfs": 5.5,
+      "icon": 5.3
+    }
+  },
+  {
+    "ts_kst": "2026-12-14 20:22",
+    "obs_station": null,
+    "obs_time": null,
+    "obs_temp_c": 8.0,
+    "preds": {
+      "ecmwf": 5.1,
+      "ukmo": 6.0,
+      "jma": 4.8,
+      "apple": null,
+      "gfs": 5.3,
+      "icon": 6.3
+    }
+  },
+  {
+    "ts_kst": "2026-12-15 08:18",
+    "obs_station": null,
+    "obs_time": null,
+    "obs_temp_c": 5.9,
+    "preds": {
+      "ecmwf": 4.3,
+      "ukmo": 5.4,
+      "jma": 1.8,
+      "apple": null,
+      "gfs": 4.8,
+      "icon": 4.9
+    }
+  },
+  {
+    "ts_kst": "2026-12-15 20:19",
+    "obs_station": null,
+    "obs_time": null,
+    "obs_temp_c": 8.1,
+    "preds": {
+      "ecmwf": 5.8,
+      "ukmo": 6.4,
+      "jma": 5.4,
+      "apple": null,
+      "gfs": 6.6,
+      "icon": 6.6
+    }
+  },
+  {
+    "ts_kst": "2026-12-16 08:18",
+    "obs_station": null,
+    "obs_time": null,
+    "obs_temp_c": 10.0,
+    "preds": {
+      "ecmwf": 5.0,
+      "ukmo": 5.2,
+      "jma": 3.6,
+      "apple": null,
+      "gfs": 4.4,
+      "icon": 5.6
+    }
+  },
+  {
+    "ts_kst": "2026-12-16 20:18",
+    "obs_station": null,
+    "obs_time": null,
+    "obs_temp_c": 6.8,
+    "preds": {
+      "ecmwf": 6.1,
+      "ukmo": 6.1,
+      "jma": 4.0,
+      "apple": null,
+      "gfs": 5.3,
+      "icon": 6.7
+    }
+  }
+]

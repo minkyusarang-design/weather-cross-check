@@ -1,0 +1,767 @@
+<!doctype html>
+<html lang="ko" data-wide>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>외북동 · 전국 GPS 날씨 종합분석</title>
+  <style>
+    :root {
+      --bg: #f3f6fb;
+      --card: #ffffff;
+      --card-sub: #f8fafc;
+      --text: #0f172a;
+      --muted: #64748b;
+      --border: #e2e8f0;
+      --accent: #2563eb;
+      --accent-soft: #eff6ff;
+      --warn-bg: #fff7ed;
+      --warn-border: #fed7aa;
+      --warn-text: #9a3412;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0b1220;
+        --card: #131c2e;
+        --card-sub: #1a253b;
+        --text: #f1f5f9;
+        --muted: #94a3b8;
+        --border: #25334d;
+        --accent: #60a5fa;
+        --accent-soft: #172554;
+        --warn-bg: #2a1810;
+        --warn-border: #7c2d12;
+        --warn-text: #fdba74;
+      }
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+    }
+    .wrap {
+      max-width: 920px;
+      margin: 0 auto;
+      padding: 12px 12px calc(28px + env(safe-area-inset-bottom));
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 14px 15px;
+      min-width: 0;
+    }
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .loc-name {
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .badge {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .loc-sub { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 6px; }
+    button {
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--card-sub);
+      color: var(--text);
+      padding: 6px 10px;
+      border-radius: 10px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    button:active { opacity: 0.7; }
+    button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+    button:disabled { opacity: 0.5; cursor: default; }
+    .search-bar { display: none; gap: 6px; margin-top: 8px; }
+    .search-bar.open { display: flex; }
+    .search-bar input {
+      flex: 1; min-width: 0; padding: 8px 10px; border-radius: 10px;
+      border: 1px solid var(--border); background: var(--card-sub);
+      color: var(--text); font-family: inherit; font-size: 13px;
+    }
+    .status-msg { font-size: 12px; color: var(--accent); margin-top: 6px; display: none; }
+    .status-msg.show { display: block; }
+
+    .hero {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 12px;
+    }
+    @media (min-width: 640px) {
+      .hero { grid-template-columns: 1fr 1.2fr; align-items: center; }
+    }
+    .hero-main { display: flex; align-items: center; gap: 12px; }
+    .hero-icon { font-size: 46px; line-height: 1; }
+    .hero-temp {
+      font-size: 38px; font-weight: 800; letter-spacing: -0.03em;
+      font-variant-numeric: tabular-nums; line-height: 1.05;
+    }
+    .hero-meta { font-size: 12.5px; color: var(--muted); margin-top: 3px; line-height: 1.45; }
+    .metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; }
+    .metric { background: var(--card-sub); border-radius: 10px; padding: 8px 9px; }
+    .metric-k { font-size: 11px; color: var(--muted); }
+    .metric-v { font-size: 13px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+    .tip-line {
+      margin-top: 10px;
+      background: var(--accent-soft);
+      color: var(--text);
+      border-radius: 10px;
+      padding: 9px 11px;
+      font-size: 12.5px;
+      line-height: 1.5;
+    }
+
+    .tabs {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 5px;
+    }
+    .tab-btn {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      padding: 9px 6px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 700;
+      justify-content: center;
+    }
+    .tab-btn.active {
+      background: var(--accent);
+      color: #fff;
+    }
+
+    .section-title {
+      font-size: 14.5px;
+      font-weight: 700;
+      margin: 0 0 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .section-sub { font-size: 11.5px; font-weight: 500; color: var(--muted); }
+
+    .chart-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+    .chart-tooltip {
+      font-size: 12px; color: var(--muted); background: var(--card-sub);
+      padding: 8px 10px; border-radius: 10px; margin-bottom: 8px;
+      display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px;
+      line-height: 1.45;
+    }
+    .table-wrap {
+      width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch;
+      border: 1px solid var(--border); border-radius: 12px;
+    }
+    table {
+      width: 100%; border-collapse: collapse; font-size: 12px;
+      font-variant-numeric: tabular-nums; white-space: nowrap;
+    }
+    th, td { padding: 7px 8px; text-align: center; border-bottom: 1px solid var(--border); }
+    th { background: var(--card-sub); color: var(--muted); font-weight: 600; position: sticky; top: 0; z-index: 1; }
+    tr:last-child td { border-bottom: none; }
+    tr.midnight td { border-top: 2px solid var(--accent); }
+    .td-left { text-align: left; }
+    .legend { display: flex; flex-wrap: wrap; gap: 8px; font-size: 11px; color: var(--muted); margin-bottom: 8px; }
+
+    .week-list { display: flex; flex-direction: column; gap: 8px; }
+    .week-item {
+      background: var(--card-sub);
+      border: 1px solid transparent;
+      border-radius: 12px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      cursor: pointer;
+    }
+    .week-item.open { border-color: var(--accent); }
+    .slots-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
+      margin-top: 6px;
+      padding-top: 8px;
+      border-top: 1px dashed var(--border);
+    }
+    @media (min-width: 640px) {
+      .slots-grid { grid-template-columns: repeat(6, 1fr); }
+    }
+    .slot-box {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 6px 4px;
+      text-align: center;
+      font-size: 11px;
+      line-height: 1.35;
+      font-variant-numeric: tabular-nums;
+    }
+    .slot-hr { font-weight: 700; color: var(--muted); }
+    .slot-ico { font-size: 22px; margin: 2px 0; }
+    .slot-tmp { font-size: 12.5px; font-weight: 800; }
+    .slot-rain { color: var(--accent); font-weight: 600; font-size: 10.5px; }
+    .week-top {
+      display: grid;
+      grid-template-columns: 66px 46px 34px 1fr 34px 58px;
+      align-items: center;
+      gap: 6px;
+      font-size: 12.5px;
+      font-variant-numeric: tabular-nums;
+    }
+    .w-bar-track { height: 7px; border-radius: 999px; background: var(--border); position: relative; overflow: hidden; }
+    .w-bar-fill { position: absolute; top: 0; bottom: 0; border-radius: 999px; background: linear-gradient(90deg, #38bdf8, #f59e0b); }
+    .week-sub { font-size: 11.5px; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px; }
+    .week-ico { font-size: 28px; line-height: 1; text-align: center; }
+
+    .alert-box {
+      background: var(--warn-bg); border: 1px solid var(--warn-border); color: var(--warn-text);
+      border-radius: 12px; padding: 10px 12px; font-size: 12.5px; line-height: 1.5;
+      display: flex; flex-direction: column; gap: 5px; margin-top: 10px;
+    }
+    .note-list { margin: 8px 0 0; padding-left: 16px; font-size: 12px; color: var(--muted); line-height: 1.55; }
+    .cal-box {
+      margin-top: 10px; border: 1px solid var(--border); background: var(--card-sub);
+      border-radius: 12px; padding: 10px 11px; display: flex; flex-direction: column; gap: 5px;
+      font-size: 12px; line-height: 1.5;
+    }
+    .cal-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-weight: 800; font-size: 12.5px; }
+    .cal-round { color: var(--accent); font-weight: 800; font-size: 11.5px; white-space: nowrap; }
+    .cal-row { color: var(--muted); }
+    .cal-row strong { color: var(--text); }
+    .cal-plan { color: var(--accent); font-weight: 600; }
+    .cal-excl { color: var(--text); background: var(--accent-soft); border-radius: 8px; padding: 6px 8px; margin-top: 4px; font-weight: 600; }
+    .footer { font-size: 11px; color: var(--muted); text-align: center; line-height: 1.6; padding-top: 2px; }
+    .footer a { color: var(--accent); text-decoration: none; }
+  </style>
+</head>
+<body>
+  <div class="wrap" id="app">
+    <div class="card">날씨 데이터를 불러오는 중입니다...</div>
+  </div>
+
+  <script>
+    const state = {
+      data: window.initialData || null,
+      loading: false,
+      statusMsg: "",
+      searchOpen: false,
+      tab: "hourly", // "hourly" | "weekly" | "models"
+      hourFilter: 24,
+      selectedIdx: 0,
+      openDayIdx: null
+    };
+
+    function esc(s) {
+      return String(s == null ? "" : s)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function renderAttrLink(text) {
+      return esc(text).replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, function(_, label, url) {
+        return '<a href="' + url + '" target="_blank" rel="noopener">' + label + '</a>';
+      }).replace(/&amp;#xF8FF;/g, "&#xF8FF;");
+    }
+
+    function renderChart(hours) {
+      if (!hours || !hours.length) return "<div class='section-sub'>시간별 차트 데이터가 없습니다.</div>";
+      const list = hours.slice(0, state.hourFilter);
+      const n = list.length;
+      const stepX = 34;
+      const padL = 26, padR = 18, padT = 22, padB = 44;
+      const W = padL + padR + (n - 1) * stepX;
+      const H = 180;
+      const plotH = H - padT - padB;
+
+      const temps = list.flatMap(function(h) { return [h.temp_c, h.feels_c].filter(function(v) { return v != null; }); });
+      const minT = Math.floor(Math.min.apply(null, temps.concat([0])) - 2);
+      const maxT = Math.ceil(Math.max.apply(null, temps.concat([10])) + 2);
+      const spanT = Math.max(1, maxT - minT);
+
+      const xAt = function(i) { return padL + i * stepX; };
+      const yAt = function(t) { return padT + plotH - ((t - minT) / spanT) * plotH; };
+
+      let tempPts = [], feelsPts = [], bars = [], labels = [], dots = [];
+
+      list.forEach(function(h, i) {
+        const x = xAt(i);
+        if (h.temp_c != null) tempPts.push(x + "," + yAt(h.temp_c).toFixed(1));
+        if (h.feels_c != null) feelsPts.push(x + "," + yAt(h.feels_c).toFixed(1));
+
+        const bh = Math.round((h.prob_pct / 100) * 32);
+        if (bh > 0) {
+          bars.push('<rect x="' + (x - 6) + '" y="' + (padT + plotH - bh) + '" width="12" height="' + bh + '" rx="2" fill="rgba(59,130,246,0.28)" />');
+        }
+        if (h.is_midnight) {
+          labels.push('<line x1="' + x + '" y1="' + padT + '" x2="' + x + '" y2="' + (padT + plotH) + '" stroke="rgba(59,130,246,0.35)" stroke-dasharray="3,3" />');
+        }
+        if (i % 3 === 0 || i === n - 1) {
+          labels.push('<text x="' + x + '" y="' + (H - 20) + '" text-anchor="middle" font-size="10" fill="currentColor" opacity="0.65">' + esc(h.short_hour) + '</text>');
+          if (h.is_midnight || i === 0) {
+            labels.push('<text x="' + x + '" y="' + (H - 7) + '" text-anchor="middle" font-size="9.5" fill="#3b82f6" font-weight="600">' + esc(h.hour_label.split(" ")[0]) + '</text>');
+          }
+          if (h.temp_c != null) {
+            labels.push('<text x="' + x + '" y="' + (yAt(h.temp_c) - 7).toFixed(1) + '" text-anchor="middle" font-size="10" font-weight="700" fill="currentColor">' + h.temp_c + '°</text>');
+          }
+        }
+        if (h.temp_c != null) {
+          const sel = i === state.selectedIdx;
+          dots.push('<circle cx="' + x + '" cy="' + yAt(h.temp_c).toFixed(1) + '" r="' + (sel ? 5 : 3) + '" fill="' + (sel ? "#ef4444" : "#2563eb") + '" style="cursor:pointer" onclick="selectHour(' + i + ')" />');
+        }
+      });
+
+      const zeroY = (minT <= 0 && maxT >= 0) ? yAt(0) : null;
+      const zeroLine = zeroY != null
+        ? '<line x1="' + padL + '" y1="' + zeroY.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + zeroY.toFixed(1) + '" stroke="rgba(148,163,184,0.45)" stroke-dasharray="4,3" /><text x="4" y="' + (zeroY + 3).toFixed(1) + '" font-size="9.5" fill="currentColor" opacity="0.55">0°</text>'
+        : "";
+
+      const selIdx = Math.min(state.selectedIdx, list.length - 1);
+      const selH = list[selIdx] || list[0];
+      return `
+        <div class="chart-tooltip">
+          <span><strong>${esc(selH.hour_label)}</strong> · ${esc(selH.icon)} ${esc(selH.weather)} (${esc(selH.rel.emoji)} ${esc(selH.rel.level)})</span>
+          <span>기온 <strong>${selH.temp_c != null ? selH.temp_c : "-"}℃</strong> · 체감 <strong>${selH.feels_c != null ? selH.feels_c : "-"}℃</strong> · 강수 <strong>${selH.prob_pct}%</strong> · ${esc(selH.wind_dir)} ${selH.wind_ms != null ? selH.wind_ms : "-"}m/s</span>
+        </div>
+        <div class="chart-wrap">
+          <svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" style="display:block;">
+            ${zeroLine}
+            ${bars.join("")}
+            <polyline fill="none" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4,3" points="${feelsPts.join(" ")}" />
+            <polyline fill="none" stroke="#2563eb" stroke-width="2.4" points="${tempPts.join(" ")}" />
+            ${labels.join("")}
+            ${dots.join("")}
+          </svg>
+        </div>
+        <div class="legend" style="margin-top:6px;margin-bottom:0;">
+          <span>━ 기온(℃)</span>
+          <span>┄ 체감(℃)</span>
+          <span>▮ 강수확률(%)</span>
+          <span>· 점 클릭 시 상세 보기</span>
+        </div>
+      `;
+    }
+
+    function renderHourlyTab(d) {
+      const shown = (d.hourly_36h || []).slice(0, state.hourFilter);
+      return `
+        <div class="card">
+          <div class="section-title">
+            <span>한눈에 보는 기온·강수 흐름</span>
+            <div class="btn-row">
+              <button class="${state.hourFilter === 24 ? "primary" : ""}" onclick="setFilter(24)">24시간</button>
+              <button class="${state.hourFilter === 36 ? "primary" : ""}" onclick="setFilter(36)">36시간</button>
+            </div>
+          </div>
+          ${renderChart(d.hourly_36h || [])}
+        </div>
+        <div class="card">
+          <div class="section-title">
+            <span>시간별 상세 예보 (1시간 단위)</span>
+            <span class="section-sub">🟢 높음 · 🟡 보통 · 🟠 낮음</span>
+          </div>
+          <div class="table-wrap" style="max-height:420px;">
+            <table>
+              <thead>
+                <tr>
+                  <th>신뢰도</th>
+                  <th>시간</th>
+                  <th>날씨</th>
+                  <th>기온(℃)</th>
+                  <th>체감온도(℃)</th>
+                  <th>강수확률(%)</th>
+                  <th>예상강수량(mm) 및 적설량</th>
+                  <th>풍향/풍속(m/s)</th>
+                  <th>습도(%)</th>
+                  <th>자외선(UV)</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${shown.map(function(h) {
+                  const precipTxt = h.snow_cm > 0 ? (h.rain_mm + "mm / 눈 " + h.snow_cm + "cm") : (h.rain_mm + "mm / 눈 0cm");
+                  return `
+                    <tr class="${h.is_midnight ? "midnight" : ""}">
+                      <td title="${esc(h.rel.reason)}">${esc(h.rel.emoji)} ${esc(h.rel.level)}</td>
+                      <td><strong>${esc(h.hour_label)}</strong></td>
+                      <td>${esc(h.icon)} ${esc(h.weather)}</td>
+                      <td><strong>${h.temp_c != null ? h.temp_c : "-"}</strong></td>
+                      <td>${h.feels_c != null ? h.feels_c : "-"}</td>
+                      <td>${h.prob_pct}%</td>
+                      <td>${precipTxt}</td>
+                      <td>${esc(h.wind_dir)} ${h.wind_ms != null ? h.wind_ms : "-"}</td>
+                      <td>${h.humidity != null ? h.humidity : "-"}%</td>
+                      <td>${esc(h.uv)}</td>
+                    </tr>
+                  `;
+                }).join("")}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderWeeklyTab(d) {
+      const weekly = d.weekly || [];
+      const lows = weekly.map(function(w) { return w.tmin; }).filter(function(v) { return v != null; });
+      const highs = weekly.map(function(w) { return w.tmax; }).filter(function(v) { return v != null; });
+      const gMin = Math.min.apply(null, lows.concat([-5]));
+      const gMax = Math.max.apply(null, highs.concat([15]));
+      const span = Math.max(1, gMax - gMin);
+      const hz = d.hazards || {};
+
+      return `
+        <div class="card">
+          <div class="section-title">
+            <span>향후 7일간 주간 예보</span>
+            <span class="section-sub">날짜를 누르면 2시간 단위 예보가 열립니다</span>
+          </div>
+          <div class="week-list">
+            ${weekly.map(function(w) {
+              const leftPct = w.tmin != null ? ((w.tmin - gMin) / span) * 100 : 0;
+              const widthPct = (w.tmin != null && w.tmax != null) ? Math.max(6, ((w.tmax - w.tmin) / span) * 100) : 10;
+              const rainInfo = (w.prob_pct >= 30 || w.rain_mm >= 0.3 || w.snow_cm >= 0.2)
+                ? ("💧 " + w.prob_pct + "% (" + w.precip_type + " · " + w.rain_mm + "mm)")
+                : ("💧 " + w.prob_pct + "% · 강수 없음");
+              const isOpen = state.openDayIdx === w.day_idx;
+              const slots = w.slots_3h || [];
+              const slotsHtml = isOpen ? (
+                slots.length ? (
+                  '<div class="slots-grid">' + slots.map(function(s) {
+                    const pTxt = s.snow_cm > 0 ? (s.prob_pct + "%·눈" + s.snow_cm + "cm") : (s.rain_mm > 0 ? (s.prob_pct + "%·" + s.rain_mm + "mm") : (s.prob_pct + "%"));
+                    return '<div class="slot-box">'
+                      + '<div class="slot-hr">' + esc(s.hour) + '</div>'
+                      + '<div class="slot-ico">' + esc(s.icon) + '</div>'
+                      + '<div class="slot-tmp">' + (s.temp_c != null ? s.temp_c + "°" : "-") + '</div>'
+                      + '<div class="slot-rain">' + esc(pTxt) + '</div>'
+                      + '<div style="font-size:10px;color:var(--muted)">' + (s.wind_ms != null ? s.wind_ms + "m/s" : "-") + '</div>'
+                      + '</div>';
+                  }).join("") + '</div>'
+                ) : '<div class="section-sub" style="margin-top:6px;">이 날짜의 시간별 데이터가 아직 없습니다.</div>'
+              ) : "";
+              return `
+                <div class="week-item ${isOpen ? "open" : ""}" onclick="toggleDay(${w.day_idx})">
+                  <div class="week-top">
+                    <span><strong>${esc(w.date_ko)}</strong> <span class="section-sub">${esc(w.label)}</span></span>
+                    <span class="week-ico">${esc(w.icon)}</span>
+                    <span style="text-align:right;color:#38bdf8;font-weight:700;">${w.tmin != null ? w.tmin : "-"}°</span>
+                    <div class="w-bar-track"><div class="w-bar-fill" style="left:${leftPct.toFixed(1)}%;width:${widthPct.toFixed(1)}%;"></div></div>
+                    <span style="font-weight:700;">${w.tmax != null ? w.tmax : "-"}°</span>
+                    <span style="text-align:right;font-size:11.5px;color:var(--accent);font-weight:600;">${esc(w.weather)} ${isOpen ? "▲" : "▼"}</span>
+                  </div>
+                  <div class="week-sub">
+                    <span>${esc(rainInfo)}</span>
+                    <span>${esc(w.rel)} · ${esc(w.variance)}</span>
+                  </div>
+                  ${slotsHtml}
+                </div>
+              `;
+            }).join("")}
+          </div>
+          <div class="alert-box">
+            <div><strong>⚠️ 핵심 위험 시간대:</strong> ${esc(hz.risk_window)}</div>
+            <div><strong>🌪️ 국지성 강수·돌풍:</strong> ${esc(hz.convection_gust)}</div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderModelsTab(d) {
+      return `
+        <div class="card">
+          <div class="section-title">
+            <span>기관별 신뢰도 순위 & 실황 오차 비교</span>
+            <span class="section-sub">${esc(d.calibration_note || d.obs_label || "")}</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>순위</th>
+                  <th class="td-left">기관 / 모델</th>
+                  <th>실황 오차</th>
+                  <th>오늘</th>
+                  <th>내일</th>
+                  <th>내일 강수</th>
+                  <th class="td-left">특징</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${(d.cross_check || []).map(function(c) {
+                  return `
+                    <tr>
+                      <td><strong>${esc(c.tier || (c.rank + "순위"))}</strong></td>
+                      <td class="td-left"><strong>${esc(c.source)}</strong></td>
+                      <td>${esc(c.live_err || "-")}</td>
+                      <td>${esc(c.today)}</td>
+                      <td>${esc(c.tomorrow)}</td>
+                      <td>${esc(c.tomorrow_rain)}</td>
+                      <td class="td-left" style="color:var(--muted)">${esc(c.reason || "")}</td>
+                    </tr>
+                  `;
+                }).join("")}
+              </tbody>
+            </table>
+          </div>
+          <div class="cal-box">
+            <div class="cal-head">
+              <span>🧪 실황 보정 현황</span>
+              <span class="cal-round">${esc((d.calibration && d.calibration.round_text) || "")}</span>
+            </div>
+            <div class="cal-row"><strong>${esc(d.calibration_note || d.conservative_note || "")}</strong></div>
+            ${d.calibration_weights_note ? "<div class='cal-row'>" + esc(d.calibration_weights_note) + "</div>" : ""}
+            ${d.model_exclusion_note ? "<div class='cal-row cal-excl'>🚫 " + esc(d.model_exclusion_note) + "</div>" : ""}
+            ${d.calibration_bias_note ? "<div class='cal-row'>" + esc(d.calibration_bias_note) + "</div>" : ""}
+            ${d.calibration_scorecard ? "<div class='cal-row'>" + esc(d.calibration_scorecard) + "</div>" : ""}
+            ${d.calibration_plan ? "<div class='cal-row cal-plan'>" + esc(d.calibration_plan) + "</div>" : ""}
+          </div>
+          <ul class="note-list">
+            ${(d.unavailable_items || []).map(function(u) { return "<li>" + esc(u) + "</li>"; }).join("")}
+          </ul>
+        </div>
+      `;
+    }
+
+    function render() {
+      const root = document.getElementById("app");
+      const d = state.data;
+      if (!d) {
+        root.innerHTML = '<div class="card">데이터가 없습니다. 새로고침을 눌러 주세요.</div>';
+        return;
+      }
+      const n = d.now || {};
+      const aq = d.air_quality || {};
+      const hz = d.hazards || {};
+      const modeBadge = d.mode === "gps"
+        ? ("📍 내 GPS")
+        : (d.mode === "search" ? "🔍 검색 위치" : "🏠 외북동");
+
+      let tabBody = "";
+      if (state.tab === "hourly") tabBody = renderHourlyTab(d);
+      else if (state.tab === "weekly") tabBody = renderWeeklyTab(d);
+      else tabBody = renderModelsTab(d);
+
+      root.innerHTML = `
+        <div class="card">
+          <div class="topbar">
+            <div>
+              <div class="loc-name">
+                <span>${esc(d.place)}</span>
+                <span class="badge">${modeBadge}</span>
+              </div>
+              <div class="loc-sub">${esc(d.station)} · ${esc(d.updated_kst)}</div>
+            </div>
+            <div class="btn-row">
+              <button class="primary" onclick="useGps()" ${state.loading ? "disabled" : ""}>📍 내 위치</button>
+              <button onclick="useDefault()" ${state.loading ? "disabled" : ""}>🏠 외북동</button>
+              <button onclick="toggleSearch()" ${state.loading ? "disabled" : ""}>🔍 검색</button>
+              <button onclick="refreshNow()" ${state.loading ? "disabled" : ""}>↻</button>
+            </div>
+          </div>
+          <div class="search-bar ${state.searchOpen ? "open" : ""}">
+            <input id="qInput" type="text" placeholder="전국 시/군/구/동 (예: 서울 강남구, 부산 해운대)" onkeydown="if(event.key==='Enter')searchPlace()" />
+            <button class="primary" onclick="searchPlace()">조회</button>
+          </div>
+          <div class="status-msg ${state.statusMsg || d.stale_notice ? "show" : ""}">${esc(state.statusMsg || d.stale_notice || "")}</div>
+        </div>
+
+        <div class="card">
+          <div class="hero">
+            <div class="hero-main">
+              <div class="hero-icon">${esc(n.icon || "⛅")}</div>
+              <div>
+                <div class="hero-temp">${n.temp_c != null ? n.temp_c + "℃" : "-"}</div>
+                <div class="hero-meta">
+                  <strong>${esc(n.condition)}</strong> · 체감 <strong>${n.feels_c != null ? n.feels_c + "℃" : "-"}</strong><br/>
+                  오늘 최저 <strong>${n.today_low != null ? n.today_low : "-"}℃</strong> / 최고 <strong>${n.today_high != null ? n.today_high : "-"}℃</strong>
+                </div>
+              </div>
+            </div>
+            <div class="metrics">
+              <div class="metric"><div class="metric-k">바람</div><div class="metric-v">${esc(n.wind_dir)} ${n.wind_ms != null ? n.wind_ms : "-"}m/s</div></div>
+              <div class="metric"><div class="metric-k">습도</div><div class="metric-v">${n.humidity != null ? n.humidity : "-"}%</div></div>
+              <div class="metric"><div class="metric-k">자외선(UV)</div><div class="metric-v">${n.uv != null ? n.uv : 0}</div></div>
+              <div class="metric"><div class="metric-k">일출 / 일몰</div><div class="metric-v">${esc(n.sunrise)} / ${esc(n.sunset)}</div></div>
+              <div class="metric"><div class="metric-k">미세 PM10</div><div class="metric-v">${aq.pm10 != null ? aq.pm10 : "-"} (${esc(aq.pm10_grade || "-")})</div></div>
+              <div class="metric"><div class="metric-k">초미세 PM2.5</div><div class="metric-v">${aq.pm25 != null ? aq.pm25 : "-"} (${esc(aq.pm25_grade || "-")})</div></div>
+            </div>
+          </div>
+          <div class="tip-line">💡 <strong>한 줄 요약:</strong> ${esc(hz.one_liner)}</div>
+        </div>
+
+        <div class="tabs">
+          <button class="tab-btn ${state.tab === "hourly" ? "active" : ""}" onclick="setTab('hourly')">⏱️ 시간별</button>
+          <button class="tab-btn ${state.tab === "weekly" ? "active" : ""}" onclick="setTab('weekly')">📅 주간 7일</button>
+          <button class="tab-btn ${state.tab === "models" ? "active" : ""}" onclick="setTab('models')">🔍 기관 비교</button>
+        </div>
+
+        ${tabBody}
+
+        <div class="footer">
+          ${renderAttrLink((d.attributions && d.attributions.apple) || "")} · ${renderAttrLink((d.attributions && d.attributions.airkorea) || "")} · ${esc((d.attributions && d.attributions.open_meteo) || "")}
+        </div>
+      `;
+    }
+
+    function setTab(t) { state.tab = t; render(); }
+    function toggleDay(idx) { state.openDayIdx = (state.openDayIdx === idx) ? null : idx; render(); }
+    function selectHour(i) { state.selectedIdx = i; render(); }
+    function setFilter(n) { state.hourFilter = n; state.selectedIdx = 0; render(); }
+    function toggleSearch() {
+      state.searchOpen = !state.searchOpen;
+      render();
+      if (state.searchOpen) setTimeout(function() { const el = document.getElementById("qInput"); if (el) el.focus(); }, 50);
+    }
+
+    async function callApi(url, body, msg) {
+      state.loading = true;
+      state.statusMsg = msg || "조회 중입니다...";
+      render();
+      try {
+        const res = await fetch(url, {
+          method: body ? "POST" : "GET",
+          headers: body ? { "Content-Type": "application/json" } : {},
+          body: body ? JSON.stringify(body) : undefined,
+          cache: "no-store"
+        });
+        const rawText = await res.text();
+        let data = null;
+        try {
+          data = JSON.parse(rawText);
+        } catch (_) {
+          throw new Error("서버 응답을 해석하지 못했습니다 (" + res.status + ")");
+        }
+        if (!res.ok || data.ok === false) {
+          state.statusMsg = data.error || "조회에 실패했습니다.";
+        } else {
+          state.data = data;
+          state.selectedIdx = 0;
+          state.statusMsg = "";
+        }
+      } catch (e) {
+        state.statusMsg = "네트워크 오류: " + e.message;
+      } finally {
+        state.loading = false;
+        render();
+      }
+    }
+
+    function useDefault() { callApi("api/refresh", { mode: "default" }, "외북동 날씨를 불러오는 중..."); }
+    function refreshNow() {
+      const d = state.data;
+      if (d && d.mode !== "default" && d.coords) {
+        callApi("api/refresh", { lat: d.coords.lat, lon: d.coords.lon, place: d.place, mode: d.mode, gps_meta: d.gps_meta }, "새로고침 중...");
+      } else {
+        useDefault();
+      }
+    }
+    function useGps() {
+      state.loading = true;
+      state.statusMsg = "현재 GPS 위치를 확인하는 중...";
+      render();
+      if (navigator.geolocation) {
+        navigator.geolocation.getCurrentPosition(
+          function(pos) {
+            callApi("api/location-weather", { lat: pos.coords.latitude, lon: pos.coords.longitude, accuracy: Math.round(pos.coords.accuracy || 0) }, "내 위치 날씨를 분석하는 중...");
+          },
+          function() {
+            callApi("api/location-weather", {}, "휴대폰 연결 위치로 조회하는 중...");
+          },
+          { enableHighAccuracy: false, timeout: 4500, maximumAge: 60000 }
+        );
+      } else {
+        callApi("api/location-weather", {}, "휴대폰 연결 위치로 조회하는 중...");
+      }
+    }
+    function searchPlace() {
+      const el = document.getElementById("qInput");
+      const q = (el ? el.value : "").trim();
+      if (!q) return;
+      callApi("api/search-weather", { query: q }, "'" + q + "' 날씨 조회 중...");
+    }
+
+    let lastAutoRefreshAt = 0;
+    async function silentRefresh(force) {
+      if (state.loading) return false;
+      const now = Date.now();
+      if (!force && now - lastAutoRefreshAt < 15000) return false;
+      lastAutoRefreshAt = now;
+      const d = state.data;
+      const body = (d && d.mode !== "default" && d.coords)
+        ? { lat: d.coords.lat, lon: d.coords.lon, place: d.place, mode: d.mode, gps_meta: d.gps_meta }
+        : { mode: "default" };
+      try {
+        const res = await fetch("api/refresh", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+          cache: "no-store"
+        });
+        const rawText = await res.text();
+        const data = JSON.parse(rawText);
+        if (res.ok && data && data.ok !== false && data.now) {
+          state.data = data;
+          state.statusMsg = "";
+          render();
+          return true;
+        }
+      } catch (_) {}
+      return false;
+    }
+
+    // 열자마자: 캐시 화면(window.initialData)을 즉시 그리고, 지연 0으로 바로 최신값을 받아 온다.
+    if (state.data) {
+      render();
+      silentRefresh(true);
+    } else {
+      state.statusMsg = "최신 날씨를 불러오는 중...";
+      render();
+      silentRefresh(true).then(function(ok) {
+        if (!ok) callApi("api/load", null, "저장된 날씨를 불러오는 중...");
+      });
+    }
+
+    document.addEventListener("visibilitychange", function() {
+      if (document.visibilityState === "visible") {
+        silentRefresh(false);
+      }
+    });
+  </script>
+</body>
+</html>
