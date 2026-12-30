@@ -98,6 +98,16 @@
       background: var(--accent-soft); padding: 7px 10px; border-radius: 10px; display: none;
     }
     .status-msg.show { display: block; }
+    .error-banner {
+      margin-top: 8px; font-size: 12px; line-height: 1.5; color: var(--warn-text);
+      background: var(--warn-bg); border: 1px solid var(--warn-border);
+      border-radius: 10px; padding: 8px 10px;
+    }
+    .est-tag {
+      display: inline-block; font-size: 10.5px; font-weight: 700; padding: 1px 6px;
+      border-radius: 999px; background: var(--warn-bg); color: var(--warn-text);
+      border: 1px solid var(--warn-border); vertical-align: middle; letter-spacing: 0;
+    }
 
     .hero { display: flex; justify-content: space-between; align-items: center; gap: 14px; flex-wrap: wrap; }
     .hero-main { display: flex; align-items: center; gap: 12px; }
@@ -215,7 +225,8 @@
       mae: "UKMO 1.47℃ · ICON 1.54℃ · GFS 1.67℃ · ECMWF 1.96℃",
       bias: "ECMWF +1.95→+1.46℃ · UKMO +1.47→+1.10℃ · GFS +1.67→+1.25℃ · ICON +1.54→+1.16℃",
       excluded: "JMA(일본 기상청)는 11회차 실황 보정 결과 오차(MAE 3.84℃)가 가장 커서 제외했습니다.",
-      plan: "12/16 최종 보정 반영 · 실황과 차이가 크면 추가 보정 예정"
+      plan: "12/16 11회차 보정 완료 · 자동 보정 중단(12/16 최종)",
+      sampleNote: "보정 표본: 12/12~16 · 11회차 (00·08·20시 표본 · 낮 시간 미포함)"
     };
 
     const DEFAULT_LOC = {
@@ -232,6 +243,7 @@
       data: null,
       loading: false,
       statusMsg: "",
+      errorMsg: "",
       searchOpen: false,
       tab: "hourly",
       hourFilter: 24,
@@ -288,9 +300,11 @@
       return v == null ? null : v + (m.bias || 0);
     }
 
+    // 모델 체감온도는 각 기관의 원시값을 그대로 가중 평균한다.
+    // 기온 편향(bias)은 '기온' 보정값이므로 체감온도에 더하지 않는다(기온 편향 오적용 제거).
     function mFeels(h, m, i) {
       const v = h[`apparent_temperature_${m.key}`]?.[i];
-      return v == null ? null : v + (m.bias || 0);
+      return v == null ? null : v;
     }
 
     // ---- 신뢰도: 앱(app.py)과 같은 기준 — 4개 기관 기온 편차·강수 일치율 + 예보 지평
@@ -500,6 +514,7 @@
     async function fetchWeather(lat, lon, placeLabel, mode) {
       state.loading = true;
       state.statusMsg = "4개 기상 모델 데이터를 교차검증하는 중...";
+      state.errorMsg = "";
       render();
       try {
         const modelStr = MODELS.map(m => m.key).join(",");
@@ -512,15 +527,24 @@
           fetch(omUrl, { cache: "no-store" }),
           fetch(aqUrl, { cache: "no-store" }).catch(() => null)
         ]);
-        const om = await omRes.json();
-        const aq = aqRes ? await aqRes.json().catch(() => ({})) : {};
+        // 조회 실패(HTTP 오류·429·error 응답)를 정상 예보로 착각하지 않도록 반드시 검사한다.
+        if (!omRes.ok) {
+          let reason = "";
+          try { const j = await omRes.json(); reason = (j && (j.reason || j.error)) ? String(j.reason || j.error) : ""; } catch (_) {}
+          throw new Error(`Open-Meteo 응답 오류 (HTTP ${omRes.status})${reason ? " · " + reason : ""}`);
+        }
+        let om;
+        try { om = await omRes.json(); } catch (_) { throw new Error("Open-Meteo 응답을 해석하지 못했습니다."); }
+        if (!om || om.error) throw new Error("Open-Meteo 오류 응답" + (om && om.reason ? ": " + om.reason : ""));
         const h = om.hourly || {};
-        const times = h.time || [];
+        const times = Array.isArray(h.time) ? h.time : [];
+        if (!times.length) throw new Error("Open-Meteo 응답에 시간별 예보(hourly.time)가 없습니다.");
+        const aq = (aqRes && aqRes.ok) ? await aqRes.json().catch(() => ({})) : {};
 
         const nowDate = new Date();
         const kstStr = nowDate.toLocaleString("sv-SE", { timeZone: "Asia/Seoul" }).replace(" ", "T").slice(0, 13) + ":00";
-        let startIdx = times.findIndex(t => t >= kstStr);
-        if (startIdx < 0) startIdx = 0;
+        const startIdx = times.findIndex(t => t >= kstStr);
+        if (startIdx < 0) throw new Error("응답된 예보 시각이 현재 시각보다 이전입니다.");
 
         const hourly36 = [];
         for (let i = startIdx; i < Math.min(startIdx + 36, times.length); i++) {
@@ -547,6 +571,9 @@
             rel: reliabilityOf(i - startIdx, mTemps, mProbs),
             temp_spread: mTemps.length >= 2 ? Number((Math.max(...mTemps) - Math.min(...mTemps)).toFixed(1)) : 0
           });
+        }
+        if (!hourly36.length || hourly36.every(x => x.temp_c == null)) {
+          throw new Error("예보 시간대에 유효한 기온 값이 없습니다.");
         }
 
         const dayMap = {};
@@ -679,9 +706,26 @@
           cross_check: crossCheck
         };
         state.statusMsg = "";
-        saveLast();
+        state.errorMsg = "";
+        saveLast();  // 정상 조회일 때만 마지막 정상 화면을 저장한다(실패 시 덮어쓰지 않음).
       } catch (e) {
-        state.statusMsg = "날씨 조회 오류: " + e.message;
+        const msg = (e && e.message) ? e.message : String(e);
+        state.statusMsg = "";
+        const prev = state.data;
+        if (prev && prev.hourly_36h && prev.hourly_36h.length) {
+          // 화면에 남아 있는 이전 정상 조회값은 그대로 두고, 기준 시각과 함께 오류를 알린다.
+          state.errorMsg = `날씨 조회 실패: ${msg} — 아래 화면은 ${prev.updated_kst || "저장 시각 불명"} 기준으로 이전에 저장된 정상 조회값입니다(최신 날씨 아님).`;
+        } else {
+          const last = loadLast();
+          if (last && last.data && last.data.hourly_36h && last.data.hourly_36h.length) {
+            state.data = last.data;
+            state.lat = last.lat; state.lon = last.lon;
+            state.place = last.place; state.mode = last.mode || "default";
+            state.errorMsg = `날씨 조회 실패: ${msg} — 아래 화면은 ${last.data.updated_kst || "저장 시각 불명"} 기준 마지막 정상 저장값입니다(최신 날씨 아님).`;
+          } else {
+            state.errorMsg = `날씨를 불러오지 못했습니다: ${msg} — 저장된 이전 정상 값도 없습니다. 잠시 후 ↻ 버튼을 눌러 다시 시도해 주세요.`;
+          }
+        }
       } finally {
         state.loading = false;
         render();
@@ -822,7 +866,7 @@
       const root = document.getElementById("app");
       const d = state.data;
       if (!d) {
-        root.innerHTML = `<div class="card"><div class="status-msg show">${esc(state.statusMsg || "불러오는 중...")}</div></div>`;
+        root.innerHTML = `<div class="card"><div class="status-msg show">${esc(state.statusMsg || "불러오는 중...")}</div>${state.errorMsg ? `<div class="error-banner">⚠️ ${esc(state.errorMsg)}</div>` : ""}</div>`;
         return;
       }
       const n = d.now, aq = d.air_quality;
@@ -863,17 +907,18 @@
         </div>`;
       } else {
         tabHtml = `<div class="card">
-          <div class="section-head"><div><div class="section-title">🔍 4개 기관 교차검증 비교</div><div class="section-sub">${CALIB.updated} KST 최종 실황 보정(${CALIB.round}회차) · 기온 편향 보정 반영 · 실황과 차이가 크면 추가 보정 예정</div></div></div>
+          <div class="section-head"><div><div class="section-title">🔍 4개 기관 교차검증 비교</div><div class="section-sub">${CALIB.updated} KST ${CALIB.round}회차 보정 반영 · ${CALIB.plan}</div></div></div>
           <div class="table-wrap"><table><thead><tr><th>가중치</th><th class="td-left">기관 / 모델</th><th>오늘 범위</th><th>내일 범위</th><th>내일 강수</th><th class="td-left">특징</th></tr></thead><tbody>
             ${d.cross_check.map(c => `<tr><td><strong>${c.weight_pct}%</strong></td><td class="td-left"><strong>${esc(c.source)}</strong></td><td>${esc(c.today)}</td><td>${esc(c.tomorrow)}</td><td>${esc(c.tomorrow_rain)}</td><td class="td-left" style="color:var(--muted)">${esc(c.reason)}</td></tr>`).join("")}
           </tbody></table></div>
           <ul class="note-list">
-            <li>가중치 기준: ${CALIB.updated} KST 최종 실황 보정값(${CALIB.round}회차 누적 · UKMO 28.8% · ECMWF 26.3% · ICON 22.8% · GFS 22.1%) · ${CALIB.plan}</li>
+            <li>가중치 기준: ${CALIB.updated} KST ${CALIB.round}회차 보정값(UKMO 28.8% · ECMWF 26.3% · ICON 22.8% · GFS 22.1%) · ${CALIB.plan}</li>
+            <li>${CALIB.sampleNote}</li>
             <li>🚫 ${CALIB.excluded}</li>
             <li>누적 오차 성적표(MAE · ${CALIB.round}회차): ${CALIB.mae}</li>
-            <li>청주 관측소 실측 기준 기온 편향 보정(${CALIB.round}회차 누적) 반영 · 다른 지역 조회 시 지역 특성에 따라 미세 차이가 있을 수 있음</li>
-            <li>기온 편향 보정값(${BIAS_FORMULA}): ${CALIB.bias} — 현재·시간별·주간 기온 계산과 체감온도에 같은 값만큼 반영</li>
-            <li>독립 웹 버전은 별도 서버 없이 브라우저가 Open-Meteo 4개 기상 모델과 대기질 API를 직접 조회합니다.</li>
+            <li>청주 관측소 실측 기준 기온 편향 보정(${CALIB.round}회차 누적)은 기온 계산에만 반영 · 다른 지역 조회 시 지역 특성에 따라 미세 차이가 있을 수 있음</li>
+            <li>기온 편향 보정값(${BIAS_FORMULA}): ${CALIB.bias} — 기온에만 더하며, 체감온도는 기온 편향을 더하지 않은 기관 모델 체감 원시값의 가중 평균입니다</li>
+            <li>이 웹 버전은 서버 없이 브라우저가 Open-Meteo 4개 기상 모델과 대기질 API를 직접 조회한 <strong>모델 추정값</strong>입니다 — 미니앱의 기상청 관측소 실측과는 다를 수 있습니다.</li>
           </ul>
         </div>`;
       }
@@ -901,14 +946,15 @@
           </div>
           ${searchCandidates.length ? `<div class="chip-row" style="margin-top:8px;flex-wrap:wrap">${searchCandidates.map((c, idx) => `<button class="chip" onclick="pickCandidate(${idx})">📍 ${esc(c.label)}</button>`).join("")}</div>` : ""}
           <div class="status-msg ${state.statusMsg ? "show" : ""}">${esc(state.statusMsg)}</div>
+          ${state.errorMsg ? `<div class="error-banner">⚠️ ${esc(state.errorMsg)}</div>` : ""}
         </div>
         <div class="card">
           <div class="hero">
             <div class="hero-main">
               <div class="hero-icon">${n.icon || "⛅"}</div>
               <div>
-                <div class="hero-temp">${n.temp_c ?? "-"}℃</div>
-                <div class="hero-meta"><strong>${esc(n.condition)}</strong> · 체감 <strong>${n.feels_c ?? "-"}℃</strong><br/>오늘 최저 <strong>${n.today_low ?? "-"}℃</strong> / 최고 <strong>${n.today_high ?? "-"}℃</strong></div>
+                <div class="hero-temp">${n.temp_c ?? "-"}℃ <span class="est-tag">모델 추정</span></div>
+                <div class="hero-meta"><strong>${esc(n.condition)}</strong> · 체감 <strong>${n.feels_c ?? "-"}℃</strong> <span class="est-tag">모델 추정</span><br/>오늘 최저 <strong>${n.today_low ?? "-"}℃</strong> / 최고 <strong>${n.today_high ?? "-"}℃</strong></div>
               </div>
             </div>
             <div class="metrics">
@@ -920,6 +966,7 @@
             </div>
           </div>
           <div class="tip-line">💡 ${esc(d.one_liner)}</div>
+          <div class="section-sub" style="margin-top:8px">현재 기온·체감은 기상청 관측소 실측이 아니라 Open-Meteo 4개 모델 가중 평균으로 계산한 <strong>모델 추정값</strong>입니다(체감은 기관 모델 체감 원시값 가중 평균, 기온 편향 미적용).</div>
         </div>
         <div class="tabs">
           <button class="tab-btn ${state.tab === "hourly" ? "active" : ""}" onclick="state.tab='hourly';render()">⏱️ 시간별</button>
@@ -942,5 +989,5 @@
     })();
   </script>
 </body>
-<!-- build: 2026-12-16T20:30 -->
+<!-- build: 2026-12-30T17:00 -->
 </html>

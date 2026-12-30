@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 
 import requests
 from flask import Flask, jsonify, request
+from werkzeug.exceptions import HTTPException
 
 app = Flask(__name__)
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -23,6 +24,29 @@ DEFAULT_STATION = "청주 / 오창 기준"
 KST = timezone(timedelta(hours=9))
 CACHE_TTL_SEC = 900  # 15 minutes
 DB_PATH = "weather_cache.db"
+KMA_OBS_MAX_AGE_MIN = 180  # 관측 시각이 이보다 오래되면 '실측'으로 쓰지 않는다
+
+# 보정 상태 안내 문구 — 자동 보정은 12/16 11회차를 끝으로 중단됐다(재개는 사용자 결정).
+CAL_AUTO_STATUS = "12/16 11회차 보정 완료 · 자동 보정 중단(12/16 최종)"
+CAL_SAMPLE_NOTE = "보정 표본: 12/12~16 · 11회차 (00·08·20시 표본 · 낮 시간 미포함)"
+
+
+class BadRequestError(Exception):
+    """잘못된 입력(좌표 등) — 400 JSON으로 응답한다."""
+
+    def __init__(self, message, status=400):
+        super().__init__(message)
+        self.message = message
+        self.status = status
+
+
+class UpstreamDataError(Exception):
+    """예보 원천(Open-Meteo 등) 조회 실패 — 캐시를 덮지 않고 502/503 JSON으로 응답한다."""
+
+    def __init__(self, message, status=502):
+        super().__init__(message)
+        self.message = message
+        self.status = status
 
 
 def _db():
@@ -33,20 +57,26 @@ def _db():
     return conn
 
 
-def _cache_get(key, allow_stale=False):
+def _cache_get_entry(key, allow_stale=False):
+    """(payload, updated_at) 또는 (None, None)."""
     try:
         with _db() as conn:
             row = conn.execute(
                 "SELECT updated_at, payload FROM cache WHERE k = ?", (key,)
             ).fetchone()
         if not row:
-            return None
+            return None, None
         updated_at, payload = row
         if not allow_stale and (time.time() - updated_at > CACHE_TTL_SEC):
-            return None
-        return json.loads(payload)
+            return None, None
+        return json.loads(payload), updated_at
     except Exception:
-        return None
+        return None, None
+
+
+def _cache_get(key, allow_stale=False):
+    payload, _ = _cache_get_entry(key, allow_stale=allow_stale)
+    return payload
 
 
 def _cache_put(key, payload):
@@ -162,9 +192,25 @@ def _haversine_km(lat1, lon1, lat2, lon2):
     return 2 * r * math.asin(math.sqrt(a))
 
 
+def _parse_kma_obs_time(html):
+    """기상실황표 머리글의 관측 시각(예: '[ 기상실황표 ] 2026년 12월 30일 16시')을 KST datetime으로 읽는다."""
+    m = re.search(
+        r"기상실황표[^0-9]*(\d{4})\s*년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일\s*(\d{1,2})\s*시",
+        html or "",
+    )
+    if not m:
+        return None
+    y, mo, d, hh = (int(x) for x in m.groups())
+    try:
+        return datetime(y, mo, d, hh, 0, tzinfo=KST)
+    except ValueError:
+        return None
+
+
 def _fetch_kma_obs(lat, lon):
     try:
         r = requests.get("https://www.kma.go.kr/cgi-bin/sfc/nph-sfc_tm_now", timeout=6)
+        r.raise_for_status()
         r.encoding = "utf-8"
         html = r.text
         best_name, best_dist = None, 9999.0
@@ -175,6 +221,10 @@ def _fetch_kma_obs(lat, lon):
                 best_name = st_name
         if not best_name or best_dist > 45.0:
             return None
+        obs_dt = _parse_kma_obs_time(html)
+        obs_age_min = int((datetime.now(KST) - obs_dt).total_seconds() // 60) if obs_dt else None
+        # 관측 시각을 확인할 수 없거나 3시간을 넘긴 값은 '실측'으로 쓰지 않는다(지연/구관측).
+        stale = (obs_dt is None) or (obs_age_min is not None and obs_age_min > KMA_OBS_MAX_AGE_MIN)
         for tr in re.findall(r"<tr[^>]*>(.*?)</tr>", html, flags=re.S):
             cells = [re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", c)).replace("&nbsp;", "").replace("\xa0", "").strip()
                      for c in re.findall(r"<t[dh][^>]*>(.*?)</t[dh]>", tr, flags=re.S)]
@@ -187,6 +237,9 @@ def _fetch_kma_obs(lat, lon):
                 return {
                     "station": best_name,
                     "distance_km": round(best_dist, 1),
+                    "obs_time": obs_dt.strftime("%Y-%m-%d %H:%M") if obs_dt else None,
+                    "obs_age_min": obs_age_min,
+                    "stale": stale,
                     "temp_c": _flt(cells[4]),
                     "feels_c": _flt(cells[6]),
                     "humidity": int(float(cells[9])) if _flt(cells[9]) is not None else None,
@@ -235,17 +288,35 @@ def _geocode_place(query):
     return None
 
 
-def _device_location():
+def _coord_float(value, name):
+    if value is None or isinstance(value, bool):
+        raise BadRequestError(f"{name} 값이 없습니다.")
     try:
-        out = subprocess.check_output(
-            ["device", "location", "current"], text=True, timeout=6
-        )
-        d = json.loads(out)
-        if d.get("ok") and d.get("data", {}).get("latitude") is not None:
-            return d["data"]
-    except Exception:
-        pass
-    return None
+        v = float(str(value).strip())
+    except (TypeError, ValueError):
+        raise BadRequestError(f"{name} 값이 올바른 숫자가 아닙니다.")
+    if not math.isfinite(v):
+        raise BadRequestError(f"{name} 값이 올바른 숫자가 아닙니다.")
+    return v
+
+
+def _parse_lat_lon(body, required=True):
+    """요청 본문에서 좌표를 검증해 (lat, lon)으로 돌려준다. 잘못된 좌표는 BadRequestError(400)."""
+    lat_raw = body.get("lat")
+    lon_raw = body.get("lon")
+    if lat_raw is None and lon_raw is None:
+        if required:
+            raise BadRequestError("위치 좌표(lat, lon)가 필요합니다. 브라우저 GPS 위치를 함께 보내 주세요.")
+        return None, None
+    if lat_raw is None or lon_raw is None:
+        raise BadRequestError("위치 좌표는 lat과 lon을 함께 보내야 합니다.")
+    lat = _coord_float(lat_raw, "위도(lat)")
+    lon = _coord_float(lon_raw, "경도(lon)")
+    if not (-90.0 <= lat <= 90.0):
+        raise BadRequestError("위도(lat)는 -90~90 범위여야 합니다.")
+    if not (-180.0 <= lon <= 180.0):
+        raise BadRequestError("경도(lon)는 -180~180 범위여야 합니다.")
+    return lat, lon
 
 
 def _fetch_open_meteo(lat, lon):
@@ -624,16 +695,43 @@ def _build_payload(lat, lon, place_label, station_label, mode="default", gps_met
         _f_kma = _pool.submit(_fetch_kma_obs, lat, lon)
         _f_om = _pool.submit(_fetch_open_meteo, lat, lon)
         apple = _f_apple.result() or {}
-        kma_obs = _f_kma.result()
+        kma_raw = _f_kma.result()
         try:
             om = _f_om.result()
         except Exception:
-            om = {}
+            raise UpstreamDataError("Open-Meteo 예보 조회에 실패했습니다. 잠시 후 다시 시도해 주세요.")
 
-    hourly = om.get("hourly", {})
-    times = hourly.get("time", [])
-    daily = om.get("daily", {})
-    daily_times = daily.get("time", [])
+    if not isinstance(om, dict) or om.get("error"):
+        raise UpstreamDataError("Open-Meteo 예보 응답에 오류가 있습니다. 잠시 후 다시 시도해 주세요.")
+    hourly = om.get("hourly") or {}
+    times = hourly.get("time") or []
+    daily = om.get("daily") or {}
+    daily_times = daily.get("time") or []
+    if not isinstance(times, list) or not times or not isinstance(daily_times, list) or not daily_times:
+        raise UpstreamDataError("Open-Meteo 예보 데이터가 비어 있습니다. 잠시 후 다시 시도해 주세요.")
+    if not any(
+        isinstance(hourly.get(k), list) and any(v is not None for v in hourly.get(k))
+        for k in ("temperature_2m_ecmwf_ifs025", "temperature_2m_ukmo_seamless",
+                  "temperature_2m_icon_seamless", "temperature_2m_gfs_seamless")
+    ):
+        raise UpstreamDataError("Open-Meteo 예보에 기온 값이 없습니다. 잠시 후 다시 시도해 주세요.")
+
+    # 기상청 실측은 관측 시각이 확인되고 3시간 이내일 때만 '실측'으로 쓴다.
+    # 관측 시각을 확인할 수 없거나 오래된 값(지연/구관측)은 실측으로 쓰지 않고 경고만 남긴다.
+    kma_obs = kma_raw
+    obs_warning = None
+    if kma_raw and kma_raw.get("stale"):
+        kma_obs = None
+        if kma_raw.get("obs_time"):
+            obs_warning = (
+                f"기상청 {kma_raw['station']} 관측값은 {kma_raw['obs_time']} 기준({kma_raw.get('obs_age_min')}분 전)으로 "
+                "3시간을 넘긴 지연/구관측이라 현재 실측으로 쓰지 않고 Apple 실황으로 대신했습니다."
+            )
+        else:
+            obs_warning = (
+                f"기상청 {kma_raw['station']} 관측값은 관측 시각을 확인할 수 없어 현재 실측으로 쓰지 않고 "
+                "Apple 실황으로 대신했습니다."
+            )
 
     apple_hours = {}
     for h in apple.get("hours", []):
@@ -727,12 +825,17 @@ def _build_payload(lat, lon, place_label, station_label, mode="default", gps_met
         decay = max(0.0, 1.0 - (offset / 5.0))
         temp_c = (raw_temp_c + nowcast_bias * decay) if raw_temp_c is not None else None
 
-        feels_c = _conservative_first(
-            _bt("ecmwf", _pick_val(hourly, "apparent_temperature_ecmwf_ifs025", idx)),
-            _bt("ukmo", _pick_val(hourly, "apparent_temperature_ukmo_seamless", idx)),
-            _bt("icon", _pick_val(hourly, "apparent_temperature_icon_seamless", idx)),
-            _bt("gfs", _pick_val(hourly, "apparent_temperature_gfs_seamless", idx)),
-        )
+        # 시간별 체감온도도 기온과 같은 가중 평균(같은 시간 가중치·같은 편향 보정)으로 계산한다.
+        # ECMWF 단일값(_conservative_first)을 쓰면 기온과 다른 가중치가 돼 어긋났다.
+        feels_pairs = [
+            (_bt("ecmwf", _pick_val(hourly, "apparent_temperature_ecmwf_ifs025", idx)), w_pairs[0][1]),
+            (_bt("ukmo", _pick_val(hourly, "apparent_temperature_ukmo_seamless", idx)), w_pairs[1][1]),
+            (_bt("apple", ah.get("feels_like_c")), w_pairs[2][1]),
+            (_bt("gfs", _pick_val(hourly, "apparent_temperature_gfs_seamless", idx)), w_pairs[3][1]),
+            (_bt("icon", _pick_val(hourly, "apparent_temperature_icon_seamless", idx)), w_pairs[4][1]),
+        ]
+        feels_valid = [(v, w) for v, w in feels_pairs if v is not None]
+        feels_c = (sum(v * w for v, w in feels_valid) / sum(w for _, w in feels_valid)) if feels_valid else None
         if feels_c is not None and decay > 0:
             feels_c = feels_c + nowcast_bias * decay
 
@@ -755,7 +858,9 @@ def _build_payload(lat, lon, place_label, station_label, mode="default", gps_met
         w_gf = dyn_w["gfs"] * (1 - blend) + med_w["gfs"] * blend
         w_ic = dyn_w["icon"] * (1 - blend) + med_w["icon"] * blend
 
-        prob_pct = int(round(_w_avg([(p_ec, w_ec), (p_ukmo, w_uk), (p_app, w_ap), (p_gfs, w_gf), (p_icon, w_ic)], 0) or 0))
+        prob_avg = _w_avg([(p_ec, w_ec), (p_ukmo, w_uk), (p_app, w_ap), (p_gfs, w_gf), (p_icon, w_ic)], 0)
+        # 모든 모델이 결측이면 0%로 만들지 않고 None 유지 → 화면에서 '-'
+        prob_pct = int(round(prob_avg)) if prob_avg is not None else None
 
         rain_mm = _w_avg([
             (_pick_val(hourly, "precipitation_ecmwf_ifs025", idx), w_ec),
@@ -842,7 +947,7 @@ def _build_payload(lat, lon, place_label, station_label, mode="default", gps_met
             "icon": w_icon,
             "temp_c": round(temp_c, 1) if temp_c is not None else None,
             "feels_c": round(feels_c, 1) if feels_c is not None else None,
-            "prob_pct": int(round(prob_pct)),
+            "prob_pct": prob_pct,
             "rain_mm": round(rain_mm, 1),
             "snow_cm": round(snow_cm, 1),
             "wind_dir": wind_dir,
@@ -860,6 +965,8 @@ def _build_payload(lat, lon, place_label, station_label, mode="default", gps_met
         })
 
     weekdays_ko = ["월", "화", "수", "목", "금", "토", "일"]
+    if not hourly_36h:
+        raise UpstreamDataError("Open-Meteo 예보에 시간별 데이터가 없습니다. 잠시 후 다시 시도해 주세요.")
     weekly = []
     for i, d_str in enumerate(daily_times[:8]):
         dt_d = datetime.strptime(d_str, "%Y-%m-%d").date()
@@ -912,18 +1019,18 @@ def _build_payload(lat, lon, place_label, station_label, mode="default", gps_met
         ) if v is not None]
 
         med_tmax_pairs = [
-            (_bt("ecmwf", _pick_val(daily, "temperature_2m_max_ecmwf_ifs025", i)), 0.35),
-            (_bt("ukmo", _pick_val(daily, "temperature_2m_max_ukmo_seamless", i)), 0.22),
-            (_bt("apple", ad.get("high_c")), 0.12),
-            (_bt("gfs", _pick_val(daily, "temperature_2m_max_gfs_seamless", i)), 0.10),
-            (_bt("icon", _pick_val(daily, "temperature_2m_max_icon_seamless", i)), 0.06),
+            (_bt("ecmwf", _pick_val(daily, "temperature_2m_max_ecmwf_ifs025", i)), cal_w["ecmwf"]),
+            (_bt("ukmo", _pick_val(daily, "temperature_2m_max_ukmo_seamless", i)), cal_w["ukmo"]),
+            (_bt("apple", ad.get("high_c")), cal_w["apple"]),
+            (_bt("gfs", _pick_val(daily, "temperature_2m_max_gfs_seamless", i)), cal_w["gfs"]),
+            (_bt("icon", _pick_val(daily, "temperature_2m_max_icon_seamless", i)), cal_w["icon"]),
         ]
         med_tmin_pairs = [
-            (_bt("ecmwf", _pick_val(daily, "temperature_2m_min_ecmwf_ifs025", i)), 0.35),
-            (_bt("ukmo", _pick_val(daily, "temperature_2m_min_ukmo_seamless", i)), 0.22),
-            (_bt("apple", ad.get("low_c")), 0.12),
-            (_bt("gfs", _pick_val(daily, "temperature_2m_min_gfs_seamless", i)), 0.10),
-            (_bt("icon", _pick_val(daily, "temperature_2m_min_icon_seamless", i)), 0.06),
+            (_bt("ecmwf", _pick_val(daily, "temperature_2m_min_ecmwf_ifs025", i)), cal_w["ecmwf"]),
+            (_bt("ukmo", _pick_val(daily, "temperature_2m_min_ukmo_seamless", i)), cal_w["ukmo"]),
+            (_bt("apple", ad.get("low_c")), cal_w["apple"]),
+            (_bt("gfs", _pick_val(daily, "temperature_2m_min_gfs_seamless", i)), cal_w["gfs"]),
+            (_bt("icon", _pick_val(daily, "temperature_2m_min_icon_seamless", i)), cal_w["icon"]),
         ]
         vt_max = [(v, w) for v, w in med_tmax_pairs if v is not None]
         vt_min = [(v, w) for v, w in med_tmin_pairs if v is not None]
@@ -960,7 +1067,8 @@ def _build_payload(lat, lon, place_label, station_label, mode="default", gps_met
             valid = [(v, w) for v, w in pairs if v is not None]
             return round(sum(v * w for v, w in valid) / sum(w for _, w in valid), rnd) if valid else None
 
-        pmax = int(round(_w_consensus(med_prob_pairs, 0) or 0))
+        pmax_avg = _w_consensus(med_prob_pairs, 0)
+        pmax = int(round(pmax_avg)) if pmax_avg is not None else None
         rmax = _w_consensus(med_rain_pairs, 1) or 0.0
         smax = _w_consensus(med_snow_pairs, 1) or 0.0
         wmax = _w_consensus(med_wind_pairs, 1)
@@ -1007,13 +1115,14 @@ def _build_payload(lat, lon, place_label, station_label, mode="default", gps_met
             st_ic = _bt("icon", _pick_val(hourly, "temperature_2m_icon_seamless", h_idx))
             s_temp = _w_consensus([(st_ec, cal_w["ecmwf"]), (st_uk, cal_w["ukmo"]), (st_ap, cal_w["apple"]), (st_gf, cal_w["gfs"]), (st_ic, cal_w["icon"])], 1)
 
-            sp_prob = _w_consensus([
+            sp_prob_avg = _w_consensus([
                 (_pick_val(hourly, "precipitation_probability_ecmwf_ifs025", h_idx), cal_w["ecmwf"]),
                 (_pick_val(hourly, "precipitation_probability_ukmo_seamless", h_idx), cal_w["ukmo"]),
                 (ah_s.get("precipitation_chance"), cal_w["apple"]),
                 (_pick_val(hourly, "precipitation_probability_gfs_seamless", h_idx), cal_w["gfs"]),
                 (_pick_val(hourly, "precipitation_probability_icon_seamless", h_idx), cal_w["icon"]),
-            ], 0) or 0
+            ], 0)
+            sp_prob = int(round(sp_prob_avg)) if sp_prob_avg is not None else None
             sp_rain = _w_consensus([
                 (_pick_val(hourly, "precipitation_ecmwf_ifs025", h_idx), cal_w["ecmwf"]),
                 (_pick_val(hourly, "precipitation_ukmo_seamless", h_idx), cal_w["ukmo"]),
@@ -1037,14 +1146,14 @@ def _build_payload(lat, lon, place_label, station_label, mode="default", gps_met
                 _pick_val(hourly, "weather_code_ukmo_seamless", h_idx),
             )
             sw_lbl, sw_ico = _wmo_ko(sw_code)
-            if sp_prob < 40 and sp_rain < 0.5 and sp_snow < 0.2 and sw_lbl in ("이슬비", "비", "눈"):
+            if sp_prob is not None and sp_prob < 40 and sp_rain < 0.5 and sp_snow < 0.2 and sw_lbl in ("이슬비", "비", "눈"):
                 sw_lbl, sw_ico = ("흐림", "☁️") if sp_prob >= 25 else ("구름 많음", "⛅")
             slots_3h.append({
                 "hour": f"{hr:02d}시",
                 "icon": sw_ico,
                 "weather": sw_lbl,
                 "temp_c": s_temp,
-                "prob_pct": int(round(sp_prob)),
+                "prob_pct": sp_prob,
                 "rain_mm": sp_rain,
                 "snow_cm": sp_snow,
                 "wind_ms": sw_ms,
@@ -1060,7 +1169,7 @@ def _build_payload(lat, lon, place_label, station_label, mode="default", gps_met
             for s in slots_3h
         )
         day_low = min([s["temp_c"] for s in slots_3h if s["temp_c"] is not None], default=tmin)
-        day_prob = max(pmax, slot_max_prob)
+        day_prob = max(pmax or 0, slot_max_prob)
         day_rain = max(rmax, slot_rain)
         day_snow = max(smax, slot_snow)
         if day_snow >= 0.3 and ((day_low is not None and day_low <= 1.0) or day_snow * 5 >= day_rain):
@@ -1183,13 +1292,13 @@ def _build_payload(lat, lon, place_label, station_label, mode="default", gps_met
         key=lambda x: x["wind_ms"],
         default=None,
     )
-    rain_hours = [h for h in hourly_36h if h["prob_pct"] >= 40 or h["rain_mm"] >= 0.3 or h["snow_cm"] >= 0.2]
+    rain_hours = [h for h in hourly_36h if (h["prob_pct"] or 0) >= 40 or h["rain_mm"] >= 0.3 or h["snow_cm"] >= 0.2]
 
     risk_parts = []
     if coldest_h and coldest_h["feels_c"] <= 1.0:
         risk_parts.append(f"{coldest_h['hour_label']} 전후(체감 {coldest_h['feels_c']}℃·기온 {coldest_h['temp_c']}℃) — 영하권/살얼음·새벽 추위 주의")
     if rain_hours:
-        risk_parts.append(f"{rain_hours[0]['hour_label']} 무렵 강수 가능성(최대 {max(h['prob_pct'] for h in rain_hours)}%)")
+        risk_parts.append(f"{rain_hours[0]['hour_label']} 무렵 강수 가능성(최대 {max((h['prob_pct'] or 0) for h in rain_hours)}%)")
     if windiest_h and windiest_h["wind_ms"] >= 5.0:
         risk_parts.append(f"{windiest_h['hour_label']} 풍속 {windiest_h['wind_ms']}m/s({windiest_h['wind_dir']})")
 
@@ -1198,7 +1307,7 @@ def _build_payload(lat, lon, place_label, station_label, mode="default", gps_met
     else:
         risk_window = " / ".join(risk_parts)
 
-    mid_rain_days = [w for w in weekly[2:] if w["prob_pct"] >= 50 or w["rain_mm"] >= 1.0 or w["snow_cm"] >= 0.3]
+    mid_rain_days = [w for w in weekly[2:] if (w["prob_pct"] or 0) >= 50 or w["rain_mm"] >= 1.0 or w["snow_cm"] >= 0.3]
     if mid_rain_days:
         conv_eval = (
             f"단기 36시간 내 뚜렷한 대류 불안정·돌풍 징후는 낮으나, 중기({', '.join(d['date_ko'] for d in mid_rain_days)}) "
@@ -1246,6 +1355,7 @@ def _build_payload(lat, lon, place_label, station_label, mode="default", gps_met
         "place": place_label,
         "station": station_disp,
         "obs_label": obs_label,
+        "obs_warning": obs_warning,
         "coords": {"lat": round(lat, 5), "lon": round(lon, 5)},
         "updated_kst": now_kst.strftime("%Y-%m-%d %H:%M KST"),
         "next_hour_kst": next_hour.strftime("%Y-%m-%d %H:%M KST"),
@@ -1279,8 +1389,10 @@ def _build_payload(lat, lon, place_label, station_label, mode="default", gps_met
             "round_text": f"{cal_samples}회차" if cal_samples else "초기",
             "updated_kst": cal_updated,
             "weights": {k: round(v * 100, 1) for k, v in cal_w.items()},
-            "final_due": "2026-12-16 20:15",
-            "schedule": "매일 08:15·20:15 자동 갱신",
+            "final_due": "2026-12-16 20:18 (11회차 최종)",
+            "schedule": CAL_AUTO_STATUS,
+            "auto_status": CAL_AUTO_STATUS,
+            "sample_note": CAL_SAMPLE_NOTE,
         },
         "calibration_note": (
             f"{cal_updated or '초기'} KST 실황 보정({cal_samples}회차) 반영 · 기온 편향 보정 포함" if cal_samples
@@ -1300,11 +1412,12 @@ def _build_payload(lat, lon, place_label, station_label, mode="default", gps_met
             "반영 가중치 — ECMWF {0}% · UKMO {1}% · GFS {2}% · ICON {3}% · Apple {4}% (합계 100% · {5})".format(
                 round(cal_w['ecmwf'] * 100, 1), round(cal_w['ukmo'] * 100, 1), round(cal_w['gfs'] * 100, 1),
                 round(cal_w['icon'] * 100, 1), round(cal_w['apple'] * 100, 1),
-                "매일 08:15·20:15 자동 갱신",
+                CAL_AUTO_STATUS,
             )
         ),
         "model_exclusion_note": JMA_EXCLUSION_NOTE,
-        "calibration_plan": "12/16 20:15 최종 보정 예정 · 16일 이후에도 실제 날씨와 차이가 크면 계속 보정합니다",
+        "calibration_plan": f"{CAL_AUTO_STATUS} · {CAL_SAMPLE_NOTE}",
+        "calibration_sample_note": CAL_SAMPLE_NOTE,
         "conservative_note": (
             f"실황 비교 보정 {cal_samples}회차 반영 ({cal_updated or '초기'} 기준) · "
             f"가중치: ECMWF {round(cal_w['ecmwf']*100, 1)}% · UKMO {round(cal_w['ukmo']*100, 1)}% · "
@@ -1345,27 +1458,41 @@ def _build_payload(lat, lon, place_label, station_label, mode="default", gps_met
 
 @app.get("/api/load")
 def load():
-    cached = _cache_get("weather_oebuk_v11", allow_stale=True)
-    if cached:
+    # TTL 안의 최신 캐시는 그대로 돌려준다. 오래됐으면 새로 조회해 보고,
+    # 실패하면 그릴 수 있는 마지막 정상 캐시를 기준 시각·경고와 함께 돌려준다(캐시는 보존).
+    cached, cached_at = _cache_get_entry("weather_oebuk_v11", allow_stale=True)
+    if cached is not None and cached_at is not None and (time.time() - cached_at <= CACHE_TTL_SEC):
         return jsonify(cached)
     try:
         payload = _build_payload(DEFAULT_LAT, DEFAULT_LON, DEFAULT_PLACE, DEFAULT_STATION, mode="default")
         _cache_put("weather_oebuk_v11", payload)
         return jsonify(payload)
-    except Exception as e:
-        return jsonify(error=str(e)), 500
+    except UpstreamDataError:
+        if cached is None:
+            raise
+        stale = dict(cached)
+        stale["stale_notice"] = (
+            "저장된 이전 조회값을 보여주고 있습니다 — 기준 시각 "
+            f"{stale.get('updated_kst', '알 수 없음')} (최신 갱신 실패 또는 지연)"
+        )
+        return jsonify(stale)
 
 
 @app.post("/api/refresh")
 def refresh():
-    body = request.get_json(silent=True) or {}
-    lat = body.get("lat")
-    lon = body.get("lon")
+    body = request.get_json(silent=True)
+    if body is None:
+        body = {}
+    if not isinstance(body, dict):
+        raise BadRequestError("요청 형식이 올바르지 않습니다.")
+    lat, lon = _parse_lat_lon(body, required=False)
     if lat is not None and lon is not None:
-        lat, lon = float(lat), float(lon)
         place = body.get("place") or _reverse_geocode(lat, lon)
         mode = body.get("mode", "gps")
+        if mode not in ("default", "gps", "search"):
+            mode = "gps"
         station = DEFAULT_STATION if mode == "default" else "자동"
+        # 실패(UpstreamDataError)는 errorhandler가 502로 돌려주고, 캐시는 그대로 둔다(절대 덮지 않는다).
         payload = _build_payload(lat, lon, place, station, mode=mode, gps_meta=body.get("gps_meta"))
         return jsonify(payload)
     payload = _build_payload(DEFAULT_LAT, DEFAULT_LON, DEFAULT_PLACE, DEFAULT_STATION, mode="default")
@@ -1375,38 +1502,34 @@ def refresh():
 
 @app.post("/api/location-weather")
 def location_weather():
-    body = request.get_json(silent=True) or {}
-    lat = body.get("lat")
-    lon = body.get("lon")
-    gps_meta = {}
-    if lat is not None and lon is not None:
-        lat, lon = float(lat), float(lon)
-        place = _reverse_geocode(lat, lon)
-        gps_meta = {"source": "브라우저 GPS", "accuracy_m": body.get("accuracy")}
-    else:
-        dev = _device_location()
-        if not dev:
-            return jsonify(
-                ok=False,
-                error="휴대폰 GPS를 가져올 수 없습니다. 위치 권한을 확인하거나 지역 검색을 이용해 주세요.",
-            ), 400
-        lat = float(dev["latitude"])
-        lon = float(dev["longitude"])
-        place = _reverse_geocode(lat, lon)
-        src_label = "휴대폰 실시간 GPS" if dev.get("source") == "phone" else f"최근 기기 위치 ({dev.get('age', '최근')})"
-        gps_meta = {"source": src_label, "accuracy_m": dev.get("accuracy_m")}
-
+    body = request.get_json(silent=True)
+    if body is None:
+        body = {}
+    if not isinstance(body, dict):
+        raise BadRequestError("요청 형식이 올바르지 않습니다.")
+    # 좌표(lat·lon)는 브라우저 GPS가 보낸 값만 쓴다. 없으면 400 — 서버에 연결된 기기 위치를 대신 쓰지 않는다
+    # (미니앱을 공유했을 때 타인에게 호출자의 위치가 노출되지 않게).
+    lat, lon = _parse_lat_lon(body, required=True)
+    place = _reverse_geocode(lat, lon)
+    gps_meta = {"source": "브라우저 GPS", "accuracy_m": body.get("accuracy")}
     payload = _build_payload(lat, lon, place, "자동", mode="gps", gps_meta=gps_meta)
     return jsonify(payload)
 
 
 @app.post("/api/search-weather")
 def search_weather():
-    body = request.get_json(silent=True) or {}
-    q = (body.get("query") or "").strip()
+    body = request.get_json(silent=True)
+    if body is None:
+        body = {}
+    if not isinstance(body, dict):
+        raise BadRequestError("요청 형식이 올바르지 않습니다.")
+    q = str(body.get("query") or "").strip()
     if not q:
-        return jsonify(ok=False, error="검색할 지역명을 입력해 주세요."), 400
-    geo = _geocode_place(q)
+        raise BadRequestError("검색할 지역명을 입력해 주세요.")
+    try:
+        geo = _geocode_place(q)
+    except Exception:
+        raise UpstreamDataError("지역 검색 서비스에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.", status=503)
     if not geo:
         return jsonify(ok=False, error=f"'{q}' 위치를 찾지 못했습니다."), 404
     lat = float(geo["latitude"])
@@ -1416,6 +1539,40 @@ def search_weather():
     return jsonify(payload)
 
 
+@app.errorhandler(BadRequestError)
+def handle_bad_request(e):
+    # 입력 오류는 400 JSON으로 돌려준다 (잘못된 좌표 "abc", 범위 초과, 좌표 누락 등).
+    return jsonify(ok=False, error=e.message), e.status
+
+
+@app.errorhandler(UpstreamDataError)
+def handle_upstream_error(e):
+    # 예보 원천 조회 실패 — 내부 예외 문자열 대신 사용자용 메시지만 내보낸다.
+    return jsonify(ok=False, error=e.message), e.status
+
+
+@app.errorhandler(HTTPException)
+def handle_http_exception(e):
+    # 404·405 등 HTTP 오류는 해당 상태 코드 그대로 JSON으로 돌려준다.
+    code = e.code or 500
+    if code == 404:
+        msg = "요청한 경로를 찾을 수 없습니다."
+    elif code == 405:
+        msg = "지원하지 않는 요청 방식입니다."
+    elif code == 400:
+        msg = "요청이 올바르지 않습니다."
+    elif code >= 500:
+        msg = "일시적인 서버 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."
+    else:
+        msg = "요청을 처리할 수 없습니다."
+    return jsonify(ok=False, error=msg), code
+
+
 @app.errorhandler(Exception)
 def handle_unexpected_error(e):
-    return jsonify(ok=False, error=f"일시적인 서버 오류: {e}"), 500
+    # 내부 예외 문자열(str(e))을 외부에 노출하지 않는다.
+    try:
+        app.logger.exception("unhandled server error")
+    except Exception:
+        pass
+    return jsonify(ok=False, error="일시적인 서버 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."), 500

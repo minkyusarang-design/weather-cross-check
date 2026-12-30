@@ -279,12 +279,17 @@
       data: window.initialData || null,
       loading: false,
       statusMsg: "",
+      refreshNotice: "",
       searchOpen: false,
       tab: "hourly", // "hourly" | "weekly" | "models"
       hourFilter: 24,
       selectedIdx: 0,
       openDayIdx: null
     };
+
+    function probTxt(v) {
+      return v != null ? v + "%" : "-";
+    }
 
     function esc(s) {
       return String(s == null ? "" : s)
@@ -325,7 +330,7 @@
         if (h.temp_c != null) tempPts.push(x + "," + yAt(h.temp_c).toFixed(1));
         if (h.feels_c != null) feelsPts.push(x + "," + yAt(h.feels_c).toFixed(1));
 
-        const bh = Math.round((h.prob_pct / 100) * 32);
+        const bh = Math.round(((h.prob_pct || 0) / 100) * 32);
         if (bh > 0) {
           bars.push('<rect x="' + (x - 6) + '" y="' + (padT + plotH - bh) + '" width="12" height="' + bh + '" rx="2" fill="rgba(59,130,246,0.28)" />');
         }
@@ -357,7 +362,7 @@
       return `
         <div class="chart-tooltip">
           <span><strong>${esc(selH.hour_label)}</strong> · ${esc(selH.icon)} ${esc(selH.weather)} (${esc(selH.rel.emoji)} ${esc(selH.rel.level)})</span>
-          <span>기온 <strong>${selH.temp_c != null ? selH.temp_c : "-"}℃</strong> · 체감 <strong>${selH.feels_c != null ? selH.feels_c : "-"}℃</strong> · 강수 <strong>${selH.prob_pct}%</strong> · ${esc(selH.wind_dir)} ${selH.wind_ms != null ? selH.wind_ms : "-"}m/s</span>
+          <span>기온 <strong>${selH.temp_c != null ? selH.temp_c : "-"}℃</strong> · 체감 <strong>${selH.feels_c != null ? selH.feels_c : "-"}℃</strong> · 강수 <strong>${probTxt(selH.prob_pct)}</strong> · ${esc(selH.wind_dir)} ${selH.wind_ms != null ? selH.wind_ms : "-"}m/s</span>
         </div>
         <div class="chart-wrap">
           <svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" style="display:block;">
@@ -422,7 +427,7 @@
                       <td>${esc(h.icon)} ${esc(h.weather)}</td>
                       <td><strong>${h.temp_c != null ? h.temp_c : "-"}</strong></td>
                       <td>${h.feels_c != null ? h.feels_c : "-"}</td>
-                      <td>${h.prob_pct}%</td>
+                      <td>${probTxt(h.prob_pct)}</td>
                       <td>${precipTxt}</td>
                       <td>${esc(h.wind_dir)} ${h.wind_ms != null ? h.wind_ms : "-"}</td>
                       <td>${h.humidity != null ? h.humidity : "-"}%</td>
@@ -456,15 +461,15 @@
             ${weekly.map(function(w) {
               const leftPct = w.tmin != null ? ((w.tmin - gMin) / span) * 100 : 0;
               const widthPct = (w.tmin != null && w.tmax != null) ? Math.max(6, ((w.tmax - w.tmin) / span) * 100) : 10;
-              const rainInfo = (w.prob_pct >= 30 || w.rain_mm >= 0.3 || w.snow_cm >= 0.2)
-                ? ("💧 " + w.prob_pct + "% (" + w.precip_type + " · " + w.rain_mm + "mm)")
-                : ("💧 " + w.prob_pct + "% · 강수 없음");
+              const rainInfo = ((w.prob_pct != null ? w.prob_pct : 0) >= 30 || w.rain_mm >= 0.3 || w.snow_cm >= 0.2)
+                ? ("💧 " + probTxt(w.prob_pct) + " (" + w.precip_type + " · " + w.rain_mm + "mm)")
+                : ("💧 " + probTxt(w.prob_pct) + " · 강수 없음");
               const isOpen = state.openDayIdx === w.day_idx;
               const slots = w.slots_3h || [];
               const slotsHtml = isOpen ? (
                 slots.length ? (
                   '<div class="slots-grid">' + slots.map(function(s) {
-                    const pTxt = s.snow_cm > 0 ? (s.prob_pct + "%·눈" + s.snow_cm + "cm") : (s.rain_mm > 0 ? (s.prob_pct + "%·" + s.rain_mm + "mm") : (s.prob_pct + "%"));
+                    const pTxt = s.prob_pct == null ? "-" : (s.snow_cm > 0 ? (s.prob_pct + "%·눈" + s.snow_cm + "cm") : (s.rain_mm > 0 ? (s.prob_pct + "%·" + s.rain_mm + "mm") : (s.prob_pct + "%")));
                     return '<div class="slot-box">'
                       + '<div class="slot-hr">' + esc(s.hour) + '</div>'
                       + '<div class="slot-ico">' + esc(s.icon) + '</div>'
@@ -549,6 +554,7 @@
             ${d.model_exclusion_note ? "<div class='cal-row cal-excl'>🚫 " + esc(d.model_exclusion_note) + "</div>" : ""}
             ${d.calibration_bias_note ? "<div class='cal-row'>" + esc(d.calibration_bias_note) + "</div>" : ""}
             ${d.calibration_scorecard ? "<div class='cal-row'>" + esc(d.calibration_scorecard) + "</div>" : ""}
+            ${d.calibration_sample_note ? "<div class='cal-row'>" + esc(d.calibration_sample_note) + "</div>" : ""}
             ${d.calibration_plan ? "<div class='cal-row cal-plan'>" + esc(d.calibration_plan) + "</div>" : ""}
           </div>
           <ul class="note-list">
@@ -598,7 +604,11 @@
             <input id="qInput" type="text" placeholder="전국 시/군/구/동 (예: 서울 강남구, 부산 해운대)" onkeydown="if(event.key==='Enter')searchPlace()" />
             <button class="primary" onclick="searchPlace()">조회</button>
           </div>
-          <div class="status-msg ${state.statusMsg || d.stale_notice ? "show" : ""}">${esc(state.statusMsg || d.stale_notice || "")}</div>
+          <div class="status-msg ${state.statusMsg ? "show" : ""}">${esc(state.statusMsg || "")}</div>
+          ${(state.refreshNotice || d.stale_notice || d.obs_warning) ? `<div class="alert-box">
+            ${state.refreshNotice ? `<div><strong>⚠️ 자동 최신 갱신 실패</strong> — ${esc(state.refreshNotice)}</div>` : (d.stale_notice ? `<div><strong>⚠️ 이전 저장값</strong> — ${esc(d.stale_notice)}</div>` : "")}
+            ${d.obs_warning ? `<div><strong>⚠️ 관측 지연/구관측</strong> — ${esc(d.obs_warning)}</div>` : ""}
+          </div>` : ""}
         </div>
 
         <div class="card">
@@ -673,6 +683,7 @@
           state.data = data;
           state.selectedIdx = 0;
           state.statusMsg = "";
+          state.refreshNotice = "";
         }
       } catch (e) {
         state.statusMsg = "네트워크 오류: " + e.message;
@@ -692,22 +703,26 @@
       }
     }
     function useGps() {
+      if (!navigator.geolocation) {
+        state.statusMsg = "이 브라우저에서는 위치 기능을 쓸 수 없습니다. 🔍 검색으로 동네를 입력해 주세요.";
+        render();
+        return;
+      }
       state.loading = true;
       state.statusMsg = "현재 GPS 위치를 확인하는 중...";
       render();
-      if (navigator.geolocation) {
-        navigator.geolocation.getCurrentPosition(
-          function(pos) {
-            callApi("api/location-weather", { lat: pos.coords.latitude, lon: pos.coords.longitude, accuracy: Math.round(pos.coords.accuracy || 0) }, "내 위치 날씨를 분석하는 중...");
-          },
-          function() {
-            callApi("api/location-weather", {}, "휴대폰 연결 위치로 조회하는 중...");
-          },
-          { enableHighAccuracy: false, timeout: 4500, maximumAge: 60000 }
-        );
-      } else {
-        callApi("api/location-weather", {}, "휴대폰 연결 위치로 조회하는 중...");
-      }
+      navigator.geolocation.getCurrentPosition(
+        function(pos) {
+          callApi("api/location-weather", { lat: pos.coords.latitude, lon: pos.coords.longitude, accuracy: Math.round(pos.coords.accuracy || 0) }, "내 위치 날씨를 분석하는 중...");
+        },
+        function() {
+          // 위치 권한이 거부됐을 때 좌표 없이 서버 기기 위치를 대신 부르지 않는다(서버가 400을 돌려준다).
+          state.loading = false;
+          state.statusMsg = "위치 권한이 거부됐거나 위치를 확인할 수 없습니다. 위치 권한을 허용하거나 🔍 검색으로 동네를 입력해 주세요.";
+          render();
+        },
+        { enableHighAccuracy: false, timeout: 4500, maximumAge: 60000 }
+      );
     }
     function searchPlace() {
       const el = document.getElementById("qInput");
@@ -717,6 +732,14 @@
     }
 
     let lastAutoRefreshAt = 0;
+    function markRefreshFailed(reason) {
+      if (state.data) {
+        // 저장된 이전 화면은 그대로 두되, 최신 갱신이 실패했음을 기준 시각과 함께 분명히 알린다.
+        state.refreshNotice = "아래 화면은 " + (state.data.updated_kst || "저장 시각 불명") + " 기준으로 저장된 이전 값입니다 (" + reason + "). 최신 날씨가 아닐 수 있습니다.";
+      } else {
+        state.statusMsg = "최신 날씨를 불러오지 못했습니다: " + reason;
+      }
+    }
     async function silentRefresh(force) {
       if (state.loading) return false;
       const now = Date.now();
@@ -734,14 +757,21 @@
           cache: "no-store"
         });
         const rawText = await res.text();
-        const data = JSON.parse(rawText);
+        let data = null;
+        try { data = JSON.parse(rawText); } catch (_) { data = null; }
         if (res.ok && data && data.ok !== false && data.now) {
           state.data = data;
           state.statusMsg = "";
+          state.refreshNotice = "";
           render();
           return true;
         }
-      } catch (_) {}
+        const reason = (data && data.error) ? data.error : ("HTTP " + res.status);
+        markRefreshFailed(reason);
+      } catch (e) {
+        markRefreshFailed("네트워크 오류: " + (e && e.message ? e.message : e));
+      }
+      render();
       return false;
     }
 
