@@ -330,6 +330,10 @@
       return String(r);
     }
 
+    function probTxt(v) {
+      return v != null ? v + "%" : "-";
+    }
+
     function clothingTip(feels) {
       if (feels == null) return null;
       if (feels <= -8) return "패딩에 장갑·목도리까지 챙기세요";
@@ -379,13 +383,17 @@
         const rainSum = Number(wetHours.reduce((a, h) => a + (h.rain_mm || 0), 0).toFixed(1));
         const snowSum = Number(wetHours.reduce((a, h) => a + (h.snow_cm || 0), 0).toFixed(1));
         const kind = (snowSum >= 0.3 && snowSum * 5 >= rainSum) ? "눈" : "비";
-        const ph = Math.round(Math.max(...wetHours.map(h => h.prob_pct || 0)));
+        const wetProbs = wetHours.map(h => h.prob_pct).filter(v => v != null);
+        const ph = wetProbs.length ? Math.round(Math.max(...wetProbs)) : null;
         startH = hourOf(wetHours[0]);
         const endH = Math.min(24, hourOf(wetHours[wetHours.length - 1]) + 1);
         const amt = kind === "눈" ? `${snowSum.toFixed(1)}cm` : `${rainSum.toFixed(1)}mm`;
         const when = startH <= nowHour + 1 ? "곧" : `${startH}시부터`;
         const endTxt = endH >= 24 ? "자정 무렵까지" : `${endH}시까지`;
-        rainTxt = `${when} ${endTxt} ${kind === "눈" ? "눈이 와" : "비가 와"} 최대 ${ph}%(${amt})`;
+        const kindTxt = kind === "눈" ? "눈이 와" : "비가 와";
+        rainTxt = ph != null
+          ? `${when} ${endTxt} ${kindTxt} 최대 ${ph}%(${amt})`
+          : `${when} ${endTxt} ${kindTxt} ${amt}`;
       }
 
       let dropTxt = "";
@@ -434,15 +442,16 @@
         extras.push(`미세먼지 ${worst}(${is25 ? "PM2.5" : "PM10"}${val != null ? " " + val : ""})라 외출 때 KF94 마스크를 챙기세요`);
       }
 
-      const tmin = tomW.tmin, tminToday = todayW.tmin, tprob = Math.round(tomW.prob_pct || 0), tramt = Number((tomW.rain_mm || 0).toFixed(1));
+      const tmin = tomW.tmin, tminToday = todayW.tmin, tprob = tomW.prob_pct != null ? Math.round(tomW.prob_pct) : null, tramt = Number((tomW.rain_mm || 0).toFixed(1));
       if (tmin != null && tmin <= 0) {
         const diff = (tminToday != null && tminToday - tmin >= 2) ? `(오늘 아침보다 ${numTxt(tminToday - tmin)}℃ 낮음)` : "";
         extras.push(`내일 아침 ${numTxt(tmin)}℃ 영하${diff}로 출근길 한파 대비하세요`);
       } else if (tmin != null && tminToday != null && tminToday - tmin >= 4) {
         extras.push(`내일 아침 ${numTxt(tmin)}℃로 오늘보다 ${numTxt(tminToday - tmin)}℃ 낮아 겉옷을 한 겹 더`);
       }
-      if (tprob >= 60 || tramt >= 1.0) {
-        extras.push(`내일도 비 ${tprob}%(${tramt.toFixed(1)}mm)라 세차·빨래는 다음 맑은 날로 미루세요`);
+      if ((tprob != null && tprob >= 60) || tramt >= 1.0) {
+        const tprobTxt = tprob != null ? `${tprob}%(${tramt.toFixed(1)}mm)` : `${tramt.toFixed(1)}mm`;
+        extras.push(`내일도 비 ${tprobTxt}라 세차·빨래는 다음 맑은 날로 미루세요`);
       } else if (!rainTxt && (todayW.rain_mm || 0) < 0.5) {
         extras.push("세차와 빨래는 오늘 해 두면 좋습니다");
       }
@@ -552,7 +561,8 @@
           const hr = ts.slice(11, 13);
           const temp = weightedAvg(MODELS.map(m => [mTemp(h, m, i), m.weight]), 1);
           const feels = weightedAvg(MODELS.map(m => [mFeels(h, m, i), m.weight]), 1);
-          const prob = Math.round(weightedAvg(MODELS.map(m => [h[`precipitation_probability_${m.key}`]?.[i], m.weight]), 0) || 0);
+          const probAvg = weightedAvg(MODELS.map(m => [h[`precipitation_probability_${m.key}`]?.[i], m.weight]), 0);
+          const prob = probAvg != null ? Math.round(probAvg) : null;
           const rain = weightedAvg(MODELS.map(m => [h[`precipitation_${m.key}`]?.[i], m.weight]), 1) || 0;
           const snow = weightedAvg(MODELS.map(m => [h[`snowfall_${m.key}`]?.[i], m.weight]), 1) || 0;
           const hum = Math.round(weightedAvg(MODELS.map(m => [h[`relative_humidity_2m_${m.key}`]?.[i], m.weight]), 0) || 0);
@@ -588,11 +598,13 @@
 
         // 그날 대표 날씨: 2시간 슬롯의 실제 강수/적설까지 보태서 결정
         function dayWeather(slots, maxP, sumR, sumS, tmin) {
-          const slotProb = Math.max(0, ...slots.map(s => s.prob_pct || 0));
+          const slotProbs = slots.map(s => s.prob_pct).filter(v => v != null);
+          const slotProb = slotProbs.length ? Math.max(...slotProbs) : null;
           const slotRain = Number(slots.reduce((a, s) => a + (s.rain_mm || 0), 0).toFixed(1));
           const slotSnow = Number(slots.reduce((a, s) => a + (s.snow_cm || 0), 0).toFixed(1));
           const slotWet = slots.some(s => (s.prob_pct || 0) >= 50 && ((s.rain_mm || 0) >= 0.2 || (s.snow_cm || 0) >= 0.1));
-          const prob = Math.max(maxP, slotProb);
+          const probVals = [maxP, slotProb].filter(v => v != null);
+          const prob = probVals.length ? Math.max(...probVals) : null;
           const rain = Math.max(sumR, slotRain);
           const snow = Math.max(sumS, slotSnow);
           if (snow >= 0.3 && ((tmin != null && tmin <= 1.0) || snow * 5 >= rain)) {
@@ -612,7 +624,8 @@
           const tList = [], pList = [], rList = [], sList = [], slots = [];
           for (const i of idxs) {
             const t = weightedAvg(MODELS.map(m => [mTemp(h, m, i), m.weight]), 1);
-            const p = Math.round(weightedAvg(MODELS.map(m => [h[`precipitation_probability_${m.key}`]?.[i], m.weight]), 0) || 0);
+            const pAvg = weightedAvg(MODELS.map(m => [h[`precipitation_probability_${m.key}`]?.[i], m.weight]), 0);
+            const p = pAvg != null ? Math.round(pAvg) : null;
             const r = weightedAvg(MODELS.map(m => [h[`precipitation_${m.key}`]?.[i], m.weight]), 1) || 0;
             const sn = weightedAvg(MODELS.map(m => [h[`snowfall_${m.key}`]?.[i], m.weight]), 1) || 0;
             const hr = parseInt(times[i].slice(11, 13), 10);
@@ -632,7 +645,8 @@
           const dt = new Date(dk + "T12:00:00+09:00");
           const wDay = dayNames[dt.getUTCDay()];
           const dateKo = (idx === 0 ? "오늘 " : idx === 1 ? "내일 " : "") + dk.slice(5).replace("-", "/") + `(${wDay})`;
-          const maxP = Math.max(...pList);
+          const pVals = pList.filter(v => v != null);
+          const maxP = pVals.length ? Math.max(...pVals) : null;
           const sumR = Number(rList.reduce((a, b) => a + b, 0).toFixed(1));
           const sumS = Number(sList.reduce((a, b) => a + b, 0).toFixed(1));
           const dTmin = Math.min(...tList);
@@ -856,7 +870,7 @@
             <circle cx="${p.x}" cy="${p.y}" r="${i === state.selectedIdx ? 5.5 : 3.2}" fill="${i === state.selectedIdx ? "#f59e0b" : "var(--accent)"}" />
             <text x="${p.x}" y="${p.y - 8}" text-anchor="middle" font-size="10.5" font-weight="700" fill="var(--text)">${p.h.temp_c}°</text>
             <text x="${p.x}" y="${H - 22}" text-anchor="middle" font-size="10" fill="var(--muted)">${esc(p.h.hour_label)}</text>
-            <text x="${p.x}" y="${H - 8}" text-anchor="middle" font-size="9.5" fill="var(--accent-text)">${p.h.prob_pct > 0 ? p.h.prob_pct + "%" : ""}</text>
+            <text x="${p.x}" y="${H - 8}" text-anchor="middle" font-size="9.5" fill="var(--accent-text)">${p.h.prob_pct != null && p.h.prob_pct > 0 ? p.h.prob_pct + "%" : ""}</text>
           </g>
         `).join("")}
       </svg></div>`;
@@ -883,10 +897,10 @@
               <button class="chip ${state.hourFilter === 36 ? "active" : ""}" onclick="state.hourFilter=36;state.selectedIdx=0;render()">36시간</button>
             </div>
           </div>
-          ${sel ? `<div class="chart-tooltip"><span><strong>${esc(sel.date_short)} ${esc(sel.hour_label)}</strong> · ${esc(sel.cond_ko)}${sel.rel ? ` · ${esc(sel.rel.emoji)} 신뢰도 ${esc(sel.rel.level)}` : ""}</span><span>기온 <strong>${sel.temp_c}℃</strong> (체감 ${sel.feels_c}℃) · 강수 ${sel.prob_pct}%</span></div>` : ""}
+          ${sel ? `<div class="chart-tooltip"><span><strong>${esc(sel.date_short)} ${esc(sel.hour_label)}</strong> · ${esc(sel.cond_ko)}${sel.rel ? ` · ${esc(sel.rel.emoji)} 신뢰도 ${esc(sel.rel.level)}` : ""}</span><span>기온 <strong>${sel.temp_c}℃</strong> (체감 ${sel.feels_c}℃) · 강수 ${probTxt(sel.prob_pct)}</span></div>` : ""}
           ${renderChart(d.hourly_36h)}
           <div class="table-wrap"><table><thead><tr><th>신뢰도</th><th>시각</th><th>날씨</th><th>기온</th><th>체감</th><th>강수%</th><th>강수량</th><th>바람</th></tr></thead><tbody>
-            ${list.map(h => `<tr class="${h.is_midnight ? "midnight" : ""}"><td title="${esc((h.rel && h.rel.reason) || "")}" style="white-space:nowrap">${(h.rel && h.rel.emoji) || ""} ${esc((h.rel && h.rel.level) || "-")}</td><td><strong>${esc(h.hour_label)}</strong></td><td>${h.icon} ${esc(h.cond_ko)}</td><td><strong>${h.temp_c}℃</strong></td><td>${h.feels_c}℃</td><td>${h.prob_pct}%</td><td>${h.rain_mm}mm</td><td>${esc(h.wind_dir)} ${h.wind_ms}m/s</td></tr>`).join("")}
+            ${list.map(h => `<tr class="${h.is_midnight ? "midnight" : ""}"><td title="${esc((h.rel && h.rel.reason) || "")}" style="white-space:nowrap">${(h.rel && h.rel.emoji) || ""} ${esc((h.rel && h.rel.level) || "-")}</td><td><strong>${esc(h.hour_label)}</strong></td><td>${h.icon} ${esc(h.cond_ko)}</td><td><strong>${h.temp_c}℃</strong></td><td>${h.feels_c}℃</td><td>${probTxt(h.prob_pct)}</td><td>${h.rain_mm}mm</td><td>${esc(h.wind_dir)} ${h.wind_ms}m/s</td></tr>`).join("")}
           </tbody></table></div>
           <ul class="note-list">
             <li>신뢰도는 4개 기관의 기온 편차와 강수 일치율로 판정합니다 — 🟢 높음(24h 이내·기관 일치) · 🟡 보통(편차 있음) · 🟠 낮음(24h 이후 기압계 변동) · 🔴 매우 낮음</li>
@@ -899,9 +913,9 @@
           <div class="week-list">${d.weekly.map((w, idx) => {
             const left = ((w.tmin - gMin) / span) * 100, width = Math.max(8, ((w.tmax - w.tmin) / span) * 100), isOpen = state.openDayIdx === idx;
             return `<div class="week-item ${isOpen ? "open" : ""}" onclick="state.openDayIdx=(state.openDayIdx===${idx}?null:${idx});render()">
-              <div class="week-top"><strong>${esc(w.date_ko)}</strong><span class="week-ico">${w.icon}</span><span>${w.tmin}°</span><div class="w-bar-track"><div class="w-bar-fill" style="left:${left.toFixed(1)}%;width:${width.toFixed(1)}%"></div></div><span>${w.tmax}°</span><span style="text-align:right;color:var(--accent-text)">${w.prob_pct}%</span></div>
+              <div class="week-top"><strong>${esc(w.date_ko)}</strong><span class="week-ico">${w.icon}</span><span>${w.tmin}°</span><div class="w-bar-track"><div class="w-bar-fill" style="left:${left.toFixed(1)}%;width:${width.toFixed(1)}%"></div></div><span>${w.tmax}°</span><span style="text-align:right;color:var(--accent-text)">${probTxt(w.prob_pct)}</span></div>
               <div class="week-sub"><span>${esc(w.cond_ko)}</span><span>강수 ${w.rain_mm}mm · ${isOpen ? "접기 ▲" : "2시간별 ▼"}</span></div>
-              ${isOpen ? `<div class="slots-grid" onclick="event.stopPropagation()">${w.slots_2h.map(s => `<div class="slot-box"><div class="slot-hr">${esc(s.hour)}</div><div class="slot-ico">${s.icon}</div><div class="slot-tmp">${s.temp_c}°</div><div class="slot-rain">${s.prob_pct}%</div></div>`).join("")}</div>` : ""}
+              ${isOpen ? `<div class="slots-grid" onclick="event.stopPropagation()">${w.slots_2h.map(s => `<div class="slot-box"><div class="slot-hr">${esc(s.hour)}</div><div class="slot-ico">${s.icon}</div><div class="slot-tmp">${s.temp_c}°</div><div class="slot-rain">${probTxt(s.prob_pct)}</div></div>`).join("")}</div>` : ""}
             </div>`;
           }).join("")}</div>
         </div>`;

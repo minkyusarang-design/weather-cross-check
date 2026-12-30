@@ -558,14 +558,18 @@ def _compose_one_liner(now_kst, hourly_36h, weekly, air_quality, now):
         rain_sum = round(sum((h.get("rain_mm") or 0) for h in wet_hours), 1)
         snow_sum = round(sum((h.get("snow_cm") or 0) for h in wet_hours), 1)
         kind = "눈" if (snow_sum >= 0.3 and snow_sum * 5 >= rain_sum) else "비"
-        ph = int(max((h.get("prob_pct") or 0) for h in wet_hours))
+        wet_probs = [h.get("prob_pct") for h in wet_hours if h.get("prob_pct") is not None]
+        ph = int(round(max(wet_probs))) if wet_probs else None
         start_h = _hour_int(wet_hours[0])
         end_h = min(24, _hour_int(wet_hours[-1]) + 1)
         amt = f"{snow_sum}cm" if kind == "눈" else f"{rain_sum}mm"
         when = "곧" if start_h <= hour_now + 1 else f"{start_h}시부터"
         end_txt = "자정 무렵까지" if end_h >= 24 else f"{end_h}시까지"
         kind_txt = "눈이 와" if kind == "눈" else "비가 와"
-        rain_txt = f"{when} {end_txt} {kind_txt} 최대 {ph}%({amt})"
+        if ph is not None:
+            rain_txt = f"{when} {end_txt} {kind_txt} 최대 {ph}%({amt})"
+        else:
+            rain_txt = f"{when} {end_txt} {kind_txt} {amt}"
 
     # 오늘 남은 시간 기온 하강 폭
     drop_txt = ""
@@ -630,7 +634,8 @@ def _compose_one_liner(now_kst, hourly_36h, weekly, air_quality, now):
         extras.append(f"미세먼지 {worst}({worst_name}{val_txt})라 외출 때 KF94 마스크를 챙기세요")
 
     tmin = tom_w.get("tmin")
-    tprob = int(tom_w.get("prob_pct") or 0)
+    tprob_raw = tom_w.get("prob_pct")
+    tprob = int(round(tprob_raw)) if tprob_raw is not None else None
     tramt = round(tom_w.get("rain_mm") or 0, 1)
     tmin_today = today_w.get("tmin")
     if tmin is not None and tmin <= 0:
@@ -640,10 +645,11 @@ def _compose_one_liner(now_kst, hourly_36h, weekly, air_quality, now):
         extras.append(f"내일 아침 {_num(tmin)}℃ 영하{diff_txt}로 출근길 한파 대비하세요")
     elif tmin is not None and tmin_today is not None and (tmin_today - tmin) >= 4:
         extras.append(f"내일 아침 {_num(tmin)}℃로 오늘보다 {_num(tmin_today - tmin)}℃ 낮아 겉옷을 한 겹 더")
-    if tprob >= 60 or tramt >= 1.0:
+    if (tprob is not None and tprob >= 60) or tramt >= 1.0:
         tkind = tom_w.get("precip_type") or "비"
         tkind = "비" if tkind not in ("비", "눈", "비/눈") else tkind
-        extras.append(f"내일도 {tkind} {tprob}%({tramt}mm)라 세차·빨래는 다음 맑은 날로 미루세요")
+        tprob_txt = f" {tprob}%({tramt}mm)" if tprob is not None else f" {tramt}mm"
+        extras.append(f"내일도 {tkind}{tprob_txt}라 세차·빨래는 다음 맑은 날로 미루세요")
     elif not rain_txt and not (today_w.get("rain_mm") or 0) >= 0.5:
         extras.append("세차와 빨래는 오늘 해 두면 좋습니다")
     if max_wind is not None and max_wind >= 7.0:
@@ -825,14 +831,16 @@ def _build_payload(lat, lon, place_label, station_label, mode="default", gps_met
         decay = max(0.0, 1.0 - (offset / 5.0))
         temp_c = (raw_temp_c + nowcast_bias * decay) if raw_temp_c is not None else None
 
-        # 시간별 체감온도도 기온과 같은 가중 평균(같은 시간 가중치·같은 편향 보정)으로 계산한다.
+        # 시간별 체감온도: 기관 모델의 체감 원시값을 기온과 같은 시간 가중치(w_pairs)로 가중 평균한다.
         # ECMWF 단일값(_conservative_first)을 쓰면 기온과 다른 가중치가 돼 어긋났다.
+        # 기온 편향(_bt)은 '기온' 보정값이므로 체감에는 더하지 않는다 — 웹 mFeels와 같은 방식(앱·웹 한몸).
+        # 실황 nowcast 보정(nowcast_bias*decay)만 기온과 똑같이 더한다(앱 전용 실제 관측 보정).
         feels_pairs = [
-            (_bt("ecmwf", _pick_val(hourly, "apparent_temperature_ecmwf_ifs025", idx)), w_pairs[0][1]),
-            (_bt("ukmo", _pick_val(hourly, "apparent_temperature_ukmo_seamless", idx)), w_pairs[1][1]),
-            (_bt("apple", ah.get("feels_like_c")), w_pairs[2][1]),
-            (_bt("gfs", _pick_val(hourly, "apparent_temperature_gfs_seamless", idx)), w_pairs[3][1]),
-            (_bt("icon", _pick_val(hourly, "apparent_temperature_icon_seamless", idx)), w_pairs[4][1]),
+            (_pick_val(hourly, "apparent_temperature_ecmwf_ifs025", idx), w_pairs[0][1]),
+            (_pick_val(hourly, "apparent_temperature_ukmo_seamless", idx), w_pairs[1][1]),
+            (ah.get("feels_like_c"), w_pairs[2][1]),
+            (_pick_val(hourly, "apparent_temperature_gfs_seamless", idx), w_pairs[3][1]),
+            (_pick_val(hourly, "apparent_temperature_icon_seamless", idx), w_pairs[4][1]),
         ]
         feels_valid = [(v, w) for v, w in feels_pairs if v is not None]
         feels_c = (sum(v * w for v, w in feels_valid) / sum(w for _, w in feels_valid)) if feels_valid else None
