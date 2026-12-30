@@ -98,6 +98,16 @@
       background: var(--accent-soft); padding: 7px 10px; border-radius: 10px; display: none;
     }
     .status-msg.show { display: block; }
+    .error-banner {
+      margin-top: 8px; font-size: 12px; line-height: 1.5; color: var(--warn-text);
+      background: var(--warn-bg); border: 1px solid var(--warn-border);
+      border-radius: 10px; padding: 8px 10px;
+    }
+    .est-tag {
+      display: inline-block; font-size: 10.5px; font-weight: 700; padding: 1px 6px;
+      border-radius: 999px; background: var(--warn-bg); color: var(--warn-text);
+      border: 1px solid var(--warn-border); vertical-align: middle; letter-spacing: 0;
+    }
 
     .hero { display: flex; justify-content: space-between; align-items: center; gap: 14px; flex-wrap: wrap; }
     .hero-main { display: flex; align-items: center; gap: 12px; }
@@ -215,7 +225,8 @@
       mae: "UKMO 1.47℃ · ICON 1.54℃ · GFS 1.67℃ · ECMWF 1.96℃",
       bias: "ECMWF +1.95→+1.46℃ · UKMO +1.47→+1.10℃ · GFS +1.67→+1.25℃ · ICON +1.54→+1.16℃",
       excluded: "JMA(일본 기상청)는 11회차 실황 보정 결과 오차(MAE 3.84℃)가 가장 커서 제외했습니다.",
-      plan: "12/16 최종 보정 반영 · 실황과 차이가 크면 추가 보정 예정"
+      plan: "12/16 11회차 보정 완료 · 자동 보정 중단(12/16 최종)",
+      sampleNote: "보정 표본: 12/12~16 · 11회차 (00·08·20시 표본 · 낮 시간 미포함)"
     };
 
     const DEFAULT_LOC = {
@@ -232,6 +243,7 @@
       data: null,
       loading: false,
       statusMsg: "",
+      errorMsg: "",
       searchOpen: false,
       tab: "hourly",
       hourFilter: 24,
@@ -288,9 +300,11 @@
       return v == null ? null : v + (m.bias || 0);
     }
 
+    // 모델 체감온도는 각 기관의 원시값을 그대로 가중 평균한다.
+    // 기온 편향(bias)은 '기온' 보정값이므로 체감온도에 더하지 않는다(기온 편향 오적용 제거).
     function mFeels(h, m, i) {
       const v = h[`apparent_temperature_${m.key}`]?.[i];
-      return v == null ? null : v + (m.bias || 0);
+      return v == null ? null : v;
     }
 
     // ---- 신뢰도: 앱(app.py)과 같은 기준 — 4개 기관 기온 편차·강수 일치율 + 예보 지평
@@ -314,6 +328,10 @@
       if (v == null) return "-";
       const r = Math.round(Number(v) * 10) / 10;
       return String(r);
+    }
+
+    function probTxt(v) {
+      return v != null ? v + "%" : "-";
     }
 
     function clothingTip(feels) {
@@ -365,13 +383,17 @@
         const rainSum = Number(wetHours.reduce((a, h) => a + (h.rain_mm || 0), 0).toFixed(1));
         const snowSum = Number(wetHours.reduce((a, h) => a + (h.snow_cm || 0), 0).toFixed(1));
         const kind = (snowSum >= 0.3 && snowSum * 5 >= rainSum) ? "눈" : "비";
-        const ph = Math.round(Math.max(...wetHours.map(h => h.prob_pct || 0)));
+        const wetProbs = wetHours.map(h => h.prob_pct).filter(v => v != null);
+        const ph = wetProbs.length ? Math.round(Math.max(...wetProbs)) : null;
         startH = hourOf(wetHours[0]);
         const endH = Math.min(24, hourOf(wetHours[wetHours.length - 1]) + 1);
         const amt = kind === "눈" ? `${snowSum.toFixed(1)}cm` : `${rainSum.toFixed(1)}mm`;
         const when = startH <= nowHour + 1 ? "곧" : `${startH}시부터`;
         const endTxt = endH >= 24 ? "자정 무렵까지" : `${endH}시까지`;
-        rainTxt = `${when} ${endTxt} ${kind === "눈" ? "눈이 와" : "비가 와"} 최대 ${ph}%(${amt})`;
+        const kindTxt = kind === "눈" ? "눈이 와" : "비가 와";
+        rainTxt = ph != null
+          ? `${when} ${endTxt} ${kindTxt} 최대 ${ph}%(${amt})`
+          : `${when} ${endTxt} ${kindTxt} ${amt}`;
       }
 
       let dropTxt = "";
@@ -420,15 +442,16 @@
         extras.push(`미세먼지 ${worst}(${is25 ? "PM2.5" : "PM10"}${val != null ? " " + val : ""})라 외출 때 KF94 마스크를 챙기세요`);
       }
 
-      const tmin = tomW.tmin, tminToday = todayW.tmin, tprob = Math.round(tomW.prob_pct || 0), tramt = Number((tomW.rain_mm || 0).toFixed(1));
+      const tmin = tomW.tmin, tminToday = todayW.tmin, tprob = tomW.prob_pct != null ? Math.round(tomW.prob_pct) : null, tramt = Number((tomW.rain_mm || 0).toFixed(1));
       if (tmin != null && tmin <= 0) {
         const diff = (tminToday != null && tminToday - tmin >= 2) ? `(오늘 아침보다 ${numTxt(tminToday - tmin)}℃ 낮음)` : "";
         extras.push(`내일 아침 ${numTxt(tmin)}℃ 영하${diff}로 출근길 한파 대비하세요`);
       } else if (tmin != null && tminToday != null && tminToday - tmin >= 4) {
         extras.push(`내일 아침 ${numTxt(tmin)}℃로 오늘보다 ${numTxt(tminToday - tmin)}℃ 낮아 겉옷을 한 겹 더`);
       }
-      if (tprob >= 60 || tramt >= 1.0) {
-        extras.push(`내일도 비 ${tprob}%(${tramt.toFixed(1)}mm)라 세차·빨래는 다음 맑은 날로 미루세요`);
+      if ((tprob != null && tprob >= 60) || tramt >= 1.0) {
+        const tprobTxt = tprob != null ? `${tprob}%(${tramt.toFixed(1)}mm)` : `${tramt.toFixed(1)}mm`;
+        extras.push(`내일도 비 ${tprobTxt}라 세차·빨래는 다음 맑은 날로 미루세요`);
       } else if (!rainTxt && (todayW.rain_mm || 0) < 0.5) {
         extras.push("세차와 빨래는 오늘 해 두면 좋습니다");
       }
@@ -500,6 +523,7 @@
     async function fetchWeather(lat, lon, placeLabel, mode) {
       state.loading = true;
       state.statusMsg = "4개 기상 모델 데이터를 교차검증하는 중...";
+      state.errorMsg = "";
       render();
       try {
         const modelStr = MODELS.map(m => m.key).join(",");
@@ -512,15 +536,24 @@
           fetch(omUrl, { cache: "no-store" }),
           fetch(aqUrl, { cache: "no-store" }).catch(() => null)
         ]);
-        const om = await omRes.json();
-        const aq = aqRes ? await aqRes.json().catch(() => ({})) : {};
+        // 조회 실패(HTTP 오류·429·error 응답)를 정상 예보로 착각하지 않도록 반드시 검사한다.
+        if (!omRes.ok) {
+          let reason = "";
+          try { const j = await omRes.json(); reason = (j && (j.reason || j.error)) ? String(j.reason || j.error) : ""; } catch (_) {}
+          throw new Error(`Open-Meteo 응답 오류 (HTTP ${omRes.status})${reason ? " · " + reason : ""}`);
+        }
+        let om;
+        try { om = await omRes.json(); } catch (_) { throw new Error("Open-Meteo 응답을 해석하지 못했습니다."); }
+        if (!om || om.error) throw new Error("Open-Meteo 오류 응답" + (om && om.reason ? ": " + om.reason : ""));
         const h = om.hourly || {};
-        const times = h.time || [];
+        const times = Array.isArray(h.time) ? h.time : [];
+        if (!times.length) throw new Error("Open-Meteo 응답에 시간별 예보(hourly.time)가 없습니다.");
+        const aq = (aqRes && aqRes.ok) ? await aqRes.json().catch(() => ({})) : {};
 
         const nowDate = new Date();
         const kstStr = nowDate.toLocaleString("sv-SE", { timeZone: "Asia/Seoul" }).replace(" ", "T").slice(0, 13) + ":00";
-        let startIdx = times.findIndex(t => t >= kstStr);
-        if (startIdx < 0) startIdx = 0;
+        const startIdx = times.findIndex(t => t >= kstStr);
+        if (startIdx < 0) throw new Error("응답된 예보 시각이 현재 시각보다 이전입니다.");
 
         const hourly36 = [];
         for (let i = startIdx; i < Math.min(startIdx + 36, times.length); i++) {
@@ -528,7 +561,8 @@
           const hr = ts.slice(11, 13);
           const temp = weightedAvg(MODELS.map(m => [mTemp(h, m, i), m.weight]), 1);
           const feels = weightedAvg(MODELS.map(m => [mFeels(h, m, i), m.weight]), 1);
-          const prob = Math.round(weightedAvg(MODELS.map(m => [h[`precipitation_probability_${m.key}`]?.[i], m.weight]), 0) || 0);
+          const probAvg = weightedAvg(MODELS.map(m => [h[`precipitation_probability_${m.key}`]?.[i], m.weight]), 0);
+          const prob = probAvg != null ? Math.round(probAvg) : null;
           const rain = weightedAvg(MODELS.map(m => [h[`precipitation_${m.key}`]?.[i], m.weight]), 1) || 0;
           const snow = weightedAvg(MODELS.map(m => [h[`snowfall_${m.key}`]?.[i], m.weight]), 1) || 0;
           const hum = Math.round(weightedAvg(MODELS.map(m => [h[`relative_humidity_2m_${m.key}`]?.[i], m.weight]), 0) || 0);
@@ -548,6 +582,9 @@
             temp_spread: mTemps.length >= 2 ? Number((Math.max(...mTemps) - Math.min(...mTemps)).toFixed(1)) : 0
           });
         }
+        if (!hourly36.length || hourly36.every(x => x.temp_c == null)) {
+          throw new Error("예보 시간대에 유효한 기온 값이 없습니다.");
+        }
 
         const dayMap = {};
         const dayNames = ["일", "월", "화", "수", "목", "금", "토"];
@@ -561,11 +598,13 @@
 
         // 그날 대표 날씨: 2시간 슬롯의 실제 강수/적설까지 보태서 결정
         function dayWeather(slots, maxP, sumR, sumS, tmin) {
-          const slotProb = Math.max(0, ...slots.map(s => s.prob_pct || 0));
+          const slotProbs = slots.map(s => s.prob_pct).filter(v => v != null);
+          const slotProb = slotProbs.length ? Math.max(...slotProbs) : null;
           const slotRain = Number(slots.reduce((a, s) => a + (s.rain_mm || 0), 0).toFixed(1));
           const slotSnow = Number(slots.reduce((a, s) => a + (s.snow_cm || 0), 0).toFixed(1));
           const slotWet = slots.some(s => (s.prob_pct || 0) >= 50 && ((s.rain_mm || 0) >= 0.2 || (s.snow_cm || 0) >= 0.1));
-          const prob = Math.max(maxP, slotProb);
+          const probVals = [maxP, slotProb].filter(v => v != null);
+          const prob = probVals.length ? Math.max(...probVals) : null;
           const rain = Math.max(sumR, slotRain);
           const snow = Math.max(sumS, slotSnow);
           if (snow >= 0.3 && ((tmin != null && tmin <= 1.0) || snow * 5 >= rain)) {
@@ -585,7 +624,8 @@
           const tList = [], pList = [], rList = [], sList = [], slots = [];
           for (const i of idxs) {
             const t = weightedAvg(MODELS.map(m => [mTemp(h, m, i), m.weight]), 1);
-            const p = Math.round(weightedAvg(MODELS.map(m => [h[`precipitation_probability_${m.key}`]?.[i], m.weight]), 0) || 0);
+            const pAvg = weightedAvg(MODELS.map(m => [h[`precipitation_probability_${m.key}`]?.[i], m.weight]), 0);
+            const p = pAvg != null ? Math.round(pAvg) : null;
             const r = weightedAvg(MODELS.map(m => [h[`precipitation_${m.key}`]?.[i], m.weight]), 1) || 0;
             const sn = weightedAvg(MODELS.map(m => [h[`snowfall_${m.key}`]?.[i], m.weight]), 1) || 0;
             const hr = parseInt(times[i].slice(11, 13), 10);
@@ -605,7 +645,8 @@
           const dt = new Date(dk + "T12:00:00+09:00");
           const wDay = dayNames[dt.getUTCDay()];
           const dateKo = (idx === 0 ? "오늘 " : idx === 1 ? "내일 " : "") + dk.slice(5).replace("-", "/") + `(${wDay})`;
-          const maxP = Math.max(...pList);
+          const pVals = pList.filter(v => v != null);
+          const maxP = pVals.length ? Math.max(...pVals) : null;
           const sumR = Number(rList.reduce((a, b) => a + b, 0).toFixed(1));
           const sumS = Number(sList.reduce((a, b) => a + b, 0).toFixed(1));
           const dTmin = Math.min(...tList);
@@ -679,18 +720,43 @@
           cross_check: crossCheck
         };
         state.statusMsg = "";
-        saveLast();
+        state.errorMsg = "";
+        saveLast();  // 정상 조회일 때만 마지막 정상 화면을 저장한다(실패 시 덮어쓰지 않음).
       } catch (e) {
-        state.statusMsg = "날씨 조회 오류: " + e.message;
+        const msg = (e && e.message) ? e.message : String(e);
+        state.statusMsg = "";
+        const prev = state.data;
+        if (prev && prev.hourly_36h && prev.hourly_36h.length) {
+          // 화면에 남아 있는 이전 정상 조회값은 그대로 두고, 기준 시각과 함께 오류를 알린다.
+          state.errorMsg = `날씨 조회 실패: ${msg} — 아래 화면은 ${prev.updated_kst || "저장 시각 불명"} 기준으로 이전에 저장된 정상 조회값입니다(최신 날씨 아님).`;
+        } else {
+          const last = loadLast();
+          if (last && last.data && last.data.hourly_36h && last.data.hourly_36h.length) {
+            state.data = last.data;
+            state.lat = last.lat; state.lon = last.lon;
+            state.place = last.place; state.mode = last.mode || "default";
+            state.errorMsg = `날씨 조회 실패: ${msg} — 아래 화면은 ${last.data.updated_kst || "저장 시각 불명"} 기준 마지막 정상 저장값입니다(최신 날씨 아님).`;
+          } else {
+            state.errorMsg = `날씨를 불러오지 못했습니다: ${msg} — 저장된 이전 정상 값도 없습니다. 잠시 후 ↻ 버튼을 눌러 다시 시도해 주세요.`;
+          }
+        }
       } finally {
         state.loading = false;
         render();
       }
     }
 
+    function gpsErrorMessage(err) {
+      const code = err && typeof err.code === "number" ? err.code : null;
+      if (code === 1) return "위치 권한이 거부되었습니다. 휴대폰 앱 설정에서 위치 권한을 허용하거나 🔍 검색으로 동네를 입력해 주세요.";
+      if (code === 2) return "휴대폰 GPS/위치 정보를 확인할 수 없습니다. 위치(GPS) 설정이 켜져 있는지 확인하거나 🔍 검색으로 동네를 입력해 주세요.";
+      if (code === 3) return "위치 확인 시간이 초과되었습니다(15초). 잠시 후 다시 눌러 보시거나 🔍 검색으로 동네를 입력해 주세요.";
+      return "위치를 확인할 수 없습니다" + (code != null ? " (오류 코드 " + code + ")" : "") + ". 🔍 검색으로 동네를 입력해 주세요.";
+    }
     function useGps() {
+      if (state.loading) return;  // GPS 확인 중 중복 탭 방지
       if (!navigator.geolocation) {
-        state.statusMsg = "이 브라우저에서는 GPS를 지원하지 않습니다. 지역 검색을 이용해 주세요.";
+        state.statusMsg = "이 브라우저에서는 위치 기능을 쓸 수 없습니다. 🔍 검색으로 동네를 입력해 주세요.";
         render();
         return;
       }
@@ -704,12 +770,12 @@
           const label = await reverseGeocode(lat, lon);
           fetchWeather(lat, lon, label, "gps");
         },
-        function() {
+        function(err) {
           state.loading = false;
-          state.statusMsg = "위치 권한이 거부되었거나 확인할 수 없습니다. 🔍 검색으로 동네를 입력해 주세요.";
+          state.statusMsg = gpsErrorMessage(err);
           render();
         },
-        { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 }
+        { enableHighAccuracy: false, timeout: 15000, maximumAge: 180000 }
       );
     }
 
@@ -812,7 +878,7 @@
             <circle cx="${p.x}" cy="${p.y}" r="${i === state.selectedIdx ? 5.5 : 3.2}" fill="${i === state.selectedIdx ? "#f59e0b" : "var(--accent)"}" />
             <text x="${p.x}" y="${p.y - 8}" text-anchor="middle" font-size="10.5" font-weight="700" fill="var(--text)">${p.h.temp_c}°</text>
             <text x="${p.x}" y="${H - 22}" text-anchor="middle" font-size="10" fill="var(--muted)">${esc(p.h.hour_label)}</text>
-            <text x="${p.x}" y="${H - 8}" text-anchor="middle" font-size="9.5" fill="var(--accent-text)">${p.h.prob_pct > 0 ? p.h.prob_pct + "%" : ""}</text>
+            <text x="${p.x}" y="${H - 8}" text-anchor="middle" font-size="9.5" fill="var(--accent-text)">${p.h.prob_pct != null && p.h.prob_pct > 0 ? p.h.prob_pct + "%" : ""}</text>
           </g>
         `).join("")}
       </svg></div>`;
@@ -822,7 +888,7 @@
       const root = document.getElementById("app");
       const d = state.data;
       if (!d) {
-        root.innerHTML = `<div class="card"><div class="status-msg show">${esc(state.statusMsg || "불러오는 중...")}</div></div>`;
+        root.innerHTML = `<div class="card"><div class="status-msg show">${esc(state.statusMsg || "불러오는 중...")}</div>${state.errorMsg ? `<div class="error-banner">⚠️ ${esc(state.errorMsg)}</div>` : ""}</div>`;
         return;
       }
       const n = d.now, aq = d.air_quality;
@@ -839,10 +905,10 @@
               <button class="chip ${state.hourFilter === 36 ? "active" : ""}" onclick="state.hourFilter=36;state.selectedIdx=0;render()">36시간</button>
             </div>
           </div>
-          ${sel ? `<div class="chart-tooltip"><span><strong>${esc(sel.date_short)} ${esc(sel.hour_label)}</strong> · ${esc(sel.cond_ko)}${sel.rel ? ` · ${esc(sel.rel.emoji)} 신뢰도 ${esc(sel.rel.level)}` : ""}</span><span>기온 <strong>${sel.temp_c}℃</strong> (체감 ${sel.feels_c}℃) · 강수 ${sel.prob_pct}%</span></div>` : ""}
+          ${sel ? `<div class="chart-tooltip"><span><strong>${esc(sel.date_short)} ${esc(sel.hour_label)}</strong> · ${esc(sel.cond_ko)}${sel.rel ? ` · ${esc(sel.rel.emoji)} 신뢰도 ${esc(sel.rel.level)}` : ""}</span><span>기온 <strong>${sel.temp_c}℃</strong> (체감 ${sel.feels_c}℃) · 강수 ${probTxt(sel.prob_pct)}</span></div>` : ""}
           ${renderChart(d.hourly_36h)}
           <div class="table-wrap"><table><thead><tr><th>신뢰도</th><th>시각</th><th>날씨</th><th>기온</th><th>체감</th><th>강수%</th><th>강수량</th><th>바람</th></tr></thead><tbody>
-            ${list.map(h => `<tr class="${h.is_midnight ? "midnight" : ""}"><td title="${esc((h.rel && h.rel.reason) || "")}" style="white-space:nowrap">${(h.rel && h.rel.emoji) || ""} ${esc((h.rel && h.rel.level) || "-")}</td><td><strong>${esc(h.hour_label)}</strong></td><td>${h.icon} ${esc(h.cond_ko)}</td><td><strong>${h.temp_c}℃</strong></td><td>${h.feels_c}℃</td><td>${h.prob_pct}%</td><td>${h.rain_mm}mm</td><td>${esc(h.wind_dir)} ${h.wind_ms}m/s</td></tr>`).join("")}
+            ${list.map(h => `<tr class="${h.is_midnight ? "midnight" : ""}"><td title="${esc((h.rel && h.rel.reason) || "")}" style="white-space:nowrap">${(h.rel && h.rel.emoji) || ""} ${esc((h.rel && h.rel.level) || "-")}</td><td><strong>${esc(h.hour_label)}</strong></td><td>${h.icon} ${esc(h.cond_ko)}</td><td><strong>${h.temp_c}℃</strong></td><td>${h.feels_c}℃</td><td>${probTxt(h.prob_pct)}</td><td>${h.rain_mm}mm</td><td>${esc(h.wind_dir)} ${h.wind_ms}m/s</td></tr>`).join("")}
           </tbody></table></div>
           <ul class="note-list">
             <li>신뢰도는 4개 기관의 기온 편차와 강수 일치율로 판정합니다 — 🟢 높음(24h 이내·기관 일치) · 🟡 보통(편차 있음) · 🟠 낮음(24h 이후 기압계 변동) · 🔴 매우 낮음</li>
@@ -855,25 +921,26 @@
           <div class="week-list">${d.weekly.map((w, idx) => {
             const left = ((w.tmin - gMin) / span) * 100, width = Math.max(8, ((w.tmax - w.tmin) / span) * 100), isOpen = state.openDayIdx === idx;
             return `<div class="week-item ${isOpen ? "open" : ""}" onclick="state.openDayIdx=(state.openDayIdx===${idx}?null:${idx});render()">
-              <div class="week-top"><strong>${esc(w.date_ko)}</strong><span class="week-ico">${w.icon}</span><span>${w.tmin}°</span><div class="w-bar-track"><div class="w-bar-fill" style="left:${left.toFixed(1)}%;width:${width.toFixed(1)}%"></div></div><span>${w.tmax}°</span><span style="text-align:right;color:var(--accent-text)">${w.prob_pct}%</span></div>
+              <div class="week-top"><strong>${esc(w.date_ko)}</strong><span class="week-ico">${w.icon}</span><span>${w.tmin}°</span><div class="w-bar-track"><div class="w-bar-fill" style="left:${left.toFixed(1)}%;width:${width.toFixed(1)}%"></div></div><span>${w.tmax}°</span><span style="text-align:right;color:var(--accent-text)">${probTxt(w.prob_pct)}</span></div>
               <div class="week-sub"><span>${esc(w.cond_ko)}</span><span>강수 ${w.rain_mm}mm · ${isOpen ? "접기 ▲" : "2시간별 ▼"}</span></div>
-              ${isOpen ? `<div class="slots-grid" onclick="event.stopPropagation()">${w.slots_2h.map(s => `<div class="slot-box"><div class="slot-hr">${esc(s.hour)}</div><div class="slot-ico">${s.icon}</div><div class="slot-tmp">${s.temp_c}°</div><div class="slot-rain">${s.prob_pct}%</div></div>`).join("")}</div>` : ""}
+              ${isOpen ? `<div class="slots-grid" onclick="event.stopPropagation()">${w.slots_2h.map(s => `<div class="slot-box"><div class="slot-hr">${esc(s.hour)}</div><div class="slot-ico">${s.icon}</div><div class="slot-tmp">${s.temp_c}°</div><div class="slot-rain">${probTxt(s.prob_pct)}</div></div>`).join("")}</div>` : ""}
             </div>`;
           }).join("")}</div>
         </div>`;
       } else {
         tabHtml = `<div class="card">
-          <div class="section-head"><div><div class="section-title">🔍 4개 기관 교차검증 비교</div><div class="section-sub">${CALIB.updated} KST 최종 실황 보정(${CALIB.round}회차) · 기온 편향 보정 반영 · 실황과 차이가 크면 추가 보정 예정</div></div></div>
+          <div class="section-head"><div><div class="section-title">🔍 4개 기관 교차검증 비교</div><div class="section-sub">${CALIB.updated} KST ${CALIB.round}회차 보정 반영 · ${CALIB.plan}</div></div></div>
           <div class="table-wrap"><table><thead><tr><th>가중치</th><th class="td-left">기관 / 모델</th><th>오늘 범위</th><th>내일 범위</th><th>내일 강수</th><th class="td-left">특징</th></tr></thead><tbody>
             ${d.cross_check.map(c => `<tr><td><strong>${c.weight_pct}%</strong></td><td class="td-left"><strong>${esc(c.source)}</strong></td><td>${esc(c.today)}</td><td>${esc(c.tomorrow)}</td><td>${esc(c.tomorrow_rain)}</td><td class="td-left" style="color:var(--muted)">${esc(c.reason)}</td></tr>`).join("")}
           </tbody></table></div>
           <ul class="note-list">
-            <li>가중치 기준: ${CALIB.updated} KST 최종 실황 보정값(${CALIB.round}회차 누적 · UKMO 28.8% · ECMWF 26.3% · ICON 22.8% · GFS 22.1%) · ${CALIB.plan}</li>
+            <li>가중치 기준: ${CALIB.updated} KST ${CALIB.round}회차 보정값(UKMO 28.8% · ECMWF 26.3% · ICON 22.8% · GFS 22.1%) · ${CALIB.plan}</li>
+            <li>${CALIB.sampleNote}</li>
             <li>🚫 ${CALIB.excluded}</li>
             <li>누적 오차 성적표(MAE · ${CALIB.round}회차): ${CALIB.mae}</li>
-            <li>청주 관측소 실측 기준 기온 편향 보정(${CALIB.round}회차 누적) 반영 · 다른 지역 조회 시 지역 특성에 따라 미세 차이가 있을 수 있음</li>
-            <li>기온 편향 보정값(${BIAS_FORMULA}): ${CALIB.bias} — 현재·시간별·주간 기온 계산과 체감온도에 같은 값만큼 반영</li>
-            <li>독립 웹 버전은 별도 서버 없이 브라우저가 Open-Meteo 4개 기상 모델과 대기질 API를 직접 조회합니다.</li>
+            <li>청주 관측소 실측 기준 기온 편향 보정(${CALIB.round}회차 누적)은 기온 계산에만 반영 · 다른 지역 조회 시 지역 특성에 따라 미세 차이가 있을 수 있음</li>
+            <li>기온 편향 보정값(${BIAS_FORMULA}): ${CALIB.bias} — 기온에만 더하며, 체감온도는 기온 편향을 더하지 않은 기관 모델 체감 원시값의 가중 평균입니다</li>
+            <li>이 웹 버전은 서버 없이 브라우저가 Open-Meteo 4개 기상 모델과 대기질 API를 직접 조회한 <strong>모델 추정값</strong>입니다 — 미니앱의 기상청 관측소 실측과는 다를 수 있습니다.</li>
           </ul>
         </div>`;
       }
@@ -901,14 +968,15 @@
           </div>
           ${searchCandidates.length ? `<div class="chip-row" style="margin-top:8px;flex-wrap:wrap">${searchCandidates.map((c, idx) => `<button class="chip" onclick="pickCandidate(${idx})">📍 ${esc(c.label)}</button>`).join("")}</div>` : ""}
           <div class="status-msg ${state.statusMsg ? "show" : ""}">${esc(state.statusMsg)}</div>
+          ${state.errorMsg ? `<div class="error-banner">⚠️ ${esc(state.errorMsg)}</div>` : ""}
         </div>
         <div class="card">
           <div class="hero">
             <div class="hero-main">
               <div class="hero-icon">${n.icon || "⛅"}</div>
               <div>
-                <div class="hero-temp">${n.temp_c ?? "-"}℃</div>
-                <div class="hero-meta"><strong>${esc(n.condition)}</strong> · 체감 <strong>${n.feels_c ?? "-"}℃</strong><br/>오늘 최저 <strong>${n.today_low ?? "-"}℃</strong> / 최고 <strong>${n.today_high ?? "-"}℃</strong></div>
+                <div class="hero-temp">${n.temp_c ?? "-"}℃ <span class="est-tag">모델 추정</span></div>
+                <div class="hero-meta"><strong>${esc(n.condition)}</strong> · 체감 <strong>${n.feels_c ?? "-"}℃</strong> <span class="est-tag">모델 추정</span><br/>오늘 최저 <strong>${n.today_low ?? "-"}℃</strong> / 최고 <strong>${n.today_high ?? "-"}℃</strong></div>
               </div>
             </div>
             <div class="metrics">
@@ -920,6 +988,7 @@
             </div>
           </div>
           <div class="tip-line">💡 ${esc(d.one_liner)}</div>
+          <div class="section-sub" style="margin-top:8px">현재 기온·체감은 기상청 관측소 실측이 아니라 Open-Meteo 4개 모델 가중 평균으로 계산한 <strong>모델 추정값</strong>입니다(체감은 기관 모델 체감 원시값 가중 평균, 기온 편향 미적용).</div>
         </div>
         <div class="tabs">
           <button class="tab-btn ${state.tab === "hourly" ? "active" : ""}" onclick="state.tab='hourly';render()">⏱️ 시간별</button>
@@ -942,5 +1011,5 @@
     })();
   </script>
 </body>
-<!-- build: 2026-12-16T20:30 -->
+<!-- build: 2026-12-30T17:00 -->
 </html>
