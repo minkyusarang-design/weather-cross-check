@@ -26,9 +26,9 @@ CACHE_TTL_SEC = 900  # 15 minutes
 DB_PATH = "weather_cache.db"
 KMA_OBS_MAX_AGE_MIN = 180  # 관측 시각이 이보다 오래되면 '실측'으로 쓰지 않는다
 
-# 보정 상태 안내 문구 — 자동 보정은 12/16 11회차를 끝으로 중단됐다(재개는 사용자 결정).
-CAL_AUTO_STATUS = "12/16 11회차 보정 완료 · 자동 보정 중단(12/16 최종)"
-CAL_SAMPLE_NOTE = "보정 표본: 12/12~16 · 11회차 (00·08·20시 표본 · 낮 시간 미포함)"
+# 보정 상태 안내 문구 — 자동 보정은 12/16 11회차를 끝으로 중단됐고, 12/31 낮 표본으로 12회차를 수동 보정했다(재개는 사용자 결정).
+CAL_AUTO_STATUS = "12/31 12회차 보정 완료 · 자동 보정 중단"
+CAL_SAMPLE_NOTE = "보정 표본: 12/12~31 · 12회차 (00·08·20시 + 12/31 낮 표본 1회)"
 
 
 class BadRequestError(Exception):
@@ -207,6 +207,85 @@ def _parse_kma_obs_time(html):
         return None
 
 
+# 기상청 실황표 풍향 칸에 오는 한글 방위(정온 포함). 숫자가 섞인 값(예: 밀린 습도 '66')은 행 전체를 버린다.
+KMA_WIND_DIRS = {
+    "북", "북북동", "북동", "동북동", "동", "동남동", "남동", "남남동",
+    "남", "남남서", "남서", "서남서", "서", "서북서", "북서", "북북서",
+    "정온",
+}
+
+
+def _kma_num(s):
+    """실황표 칸 값을 float로. 빈칸·비숫자·NaN/inf는 None."""
+    try:
+        s = str(s).strip() if s is not None else ""
+        if s == "":
+            return None
+        v = float(s)
+        return v if math.isfinite(v) else None
+    except Exception:
+        return None
+
+
+def _parse_kma_obs_cells(cells):
+    """기상청 실황표 한 행을 검증해 관측값 dict로 돌려준다. 형식이 어긋나면 None.
+
+    정상 행은 13칸: [지점명, 날씨, 시정, 운량, 기온, 이슬점, 체감, 일강수, 적설, 습도, 풍향, 풍속, 해면기압].
+    머리글에는 '중하 운량'이 있어 14칸으로 잠시 어긋날 수 있다(2026-12-31 11:49 사례: 기온 칸에 운량 8,
+    체감 칸에 이슬점 -4.5, 풍향 칸에 습도 '66'이 들어와 '66풍'·8.0℃로 표시됨).
+    14칸이면 5번째 칸(운량 다음·기온 앞)이 '중하 운량'인지 확인한 뒤 떼어 내고 13칸으로 검증한다.
+    길이나 값 범위가 맞지 않으면 None을 돌려 화면이 오염되지 않고 Apple 실황으로 대체되게 한다.
+    """
+    if not cells:
+        return None
+    if len(cells) == 14:
+        cloud_mid = (cells[4] or "").strip()
+        if cloud_mid != "":
+            cv = _kma_num(cloud_mid)
+            if cv is None or not (0.0 <= cv <= 10.0):
+                return None
+        cells = cells[:4] + cells[5:]
+    if len(cells) != 13:
+        return None
+
+    temp_c = _kma_num(cells[4])
+    if temp_c is None or not (-40.0 <= temp_c <= 50.0):
+        return None
+
+    feels_c = _kma_num(cells[6])
+    if feels_c is not None and not (-60.0 <= feels_c <= 60.0):
+        return None
+
+    hum_f = _kma_num(cells[9])
+    if hum_f is None or not (0.0 <= hum_f <= 100.0) or abs(hum_f - round(hum_f)) > 1e-6:
+        return None
+    humidity = int(round(hum_f))
+
+    wind_raw = (cells[10] or "").strip()
+    if wind_raw in ("", "-"):
+        wind_dir = "-"
+    elif wind_raw in KMA_WIND_DIRS and not re.search(r"\d", wind_raw):
+        wind_dir = wind_raw + "풍"
+    else:
+        # 풍향 칸에 숫자가 들어왔거나 알 수 없는 값 → 밀린 행으로 보고 버린다.
+        return None
+
+    wind_raw_ms = (cells[11] or "").strip()
+    wind_ms = _kma_num(wind_raw_ms)
+    if wind_raw_ms != "" and wind_ms is None:
+        return None
+    if wind_ms is not None and not (0.0 <= wind_ms <= 80.0):
+        return None
+
+    return {
+        "temp_c": temp_c,
+        "feels_c": feels_c,
+        "humidity": humidity,
+        "wind_dir": wind_dir,
+        "wind_ms": wind_ms,
+    }
+
+
 def _fetch_kma_obs(lat, lon):
     try:
         r = requests.get("https://www.kma.go.kr/cgi-bin/sfc/nph-sfc_tm_now", timeout=6)
@@ -228,23 +307,18 @@ def _fetch_kma_obs(lat, lon):
         for tr in re.findall(r"<tr[^>]*>(.*?)</tr>", html, flags=re.S):
             cells = [re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", c)).replace("&nbsp;", "").replace("\xa0", "").strip()
                      for c in re.findall(r"<t[dh][^>]*>(.*?)</t[dh]>", tr, flags=re.S)]
-            if cells and cells[0] == best_name and len(cells) >= 13:
-                def _flt(s):
-                    try:
-                        return float(s)
-                    except Exception:
-                        return None
+            if cells and cells[0] == best_name:
+                parsed = _parse_kma_obs_cells(cells)
+                if not parsed:
+                    # 열이 밀렸거나 값이 이상한 행은 쓰지 않는다 → Apple 실황으로 대체.
+                    continue
                 return {
                     "station": best_name,
                     "distance_km": round(best_dist, 1),
                     "obs_time": obs_dt.strftime("%Y-%m-%d %H:%M") if obs_dt else None,
                     "obs_age_min": obs_age_min,
                     "stale": stale,
-                    "temp_c": _flt(cells[4]),
-                    "feels_c": _flt(cells[6]),
-                    "humidity": int(float(cells[9])) if _flt(cells[9]) is not None else None,
-                    "wind_dir": (cells[10] + "풍") if cells[10] and cells[10] != "-" else "-",
-                    "wind_ms": _flt(cells[11]),
+                    **parsed,
                 }
     except Exception:
         pass
@@ -369,9 +443,9 @@ def _conservative_first(*vals):
     return valid[0] if valid else None
 
 
-# 11회차 실황 보정(2026-12-16 20:18) 기준 JMA를 뺀 5개 기관 가중치(합계 1.000).
+# 12회차 실황 보정(2026-12-31 12:01) 기준 JMA를 뺀 5개 기관 가중치(합계 1.000).
 # JMA(일본 기상청)는 11회차 누적 MAE 3.84℃로 오차가 가장 커서 화면·가중 합산에서 제외했다.
-DEFAULT_WEIGHTS = {"ecmwf": 0.2357, "ukmo": 0.2586, "apple": 0.1035, "gfs": 0.1973, "icon": 0.2049}
+DEFAULT_WEIGHTS = {"ecmwf": 0.2238, "ukmo": 0.2632, "apple": 0.1136, "gfs": 0.1846, "icon": 0.2148}
 
 # 기관 비교 탭·하단 글박스에 그대로 노출하는 제외 안내 문구
 JMA_EXCLUSION_NOTE = (
@@ -1397,7 +1471,7 @@ def _build_payload(lat, lon, place_label, station_label, mode="default", gps_met
             "round_text": f"{cal_samples}회차" if cal_samples else "초기",
             "updated_kst": cal_updated,
             "weights": {k: round(v * 100, 1) for k, v in cal_w.items()},
-            "final_due": "2026-12-16 20:18 (11회차 최종)",
+            "final_due": "2026-12-31 12:01 (12회차 · 낮 표본 1회 추가)",
             "schedule": CAL_AUTO_STATUS,
             "auto_status": CAL_AUTO_STATUS,
             "sample_note": CAL_SAMPLE_NOTE,
@@ -1410,7 +1484,7 @@ def _build_payload(lat, lon, place_label, station_label, mode="default", gps_met
             f"기온 편향 보정(실측−모델예측 {cal_samples}회차 평균 → 적용값 · 감쇠 0.75·상한 ±2.5℃): "
             + " · ".join(
                 f"{k.upper()} {cal_bias_raw[k]:+.2f}→{cal_bias[k]:+.2f}℃"
-                for k in ("ecmwf", "ukmo", "gfs", "icon")
+                for k in ("ecmwf", "ukmo", "gfs", "icon", "apple")
                 if cal_bias_raw.get(k) is not None
             )
             if cal_samples and any(cal_bias_raw.get(k) is not None for k in cal_bias_raw)

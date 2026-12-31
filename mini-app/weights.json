@@ -1,41 +1,60 @@
 {
-  "updated_kst": "2026-12-16 20:18",
-  "samples": 11,
+  "updated_kst": "2026-12-31 12:01",
+  "samples": 12,
   "weights": {
-    "ecmwf": 0.2357,
-    "ukmo": 0.2586,
-    "apple": 0.1035,
-    "gfs": 0.1973,
-    "icon": 0.2049
+    "ecmwf": 0.2238,
+    "ukmo": 0.2632,
+    "apple": 0.1136,
+    "gfs": 0.1846,
+    "icon": 0.2148
   },
   "mae_c": {
-    "ecmwf": 1.955,
-    "ukmo": 1.473,
-    "apple": null,
-    "gfs": 1.673,
-    "icon": 1.536
+    "ecmwf": 2.092,
+    "ukmo": 1.4,
+    "apple": 2.9,
+    "gfs": 1.717,
+    "icon": 1.408
   },
   "bias_c": {
-    "ecmwf": 1.95,
-    "ukmo": 1.47,
-    "apple": null,
-    "gfs": 1.67,
-    "icon": 1.54
+    "ecmwf": 1.49,
+    "ukmo": 1.3,
+    "apple": -2.9,
+    "gfs": 1.35,
+    "icon": 1.41
   },
   "bias_eff_c": {
-    "ecmwf": 1.46,
-    "ukmo": 1.1,
-    "apple": 0.0,
-    "gfs": 1.25,
-    "icon": 1.16
+    "ecmwf": 1.12,
+    "ukmo": 0.98,
+    "apple": -2.17,
+    "gfs": 1.01,
+    "icon": 1.06
   },
   "bias_formula": "bias_eff = clamp(bias × 0.75, ±2.5)",
   "excluded_models": {
     "jma": {
       "name": "JMA (일본 기상청)",
+      "note": "11회차 실황 보정 결과 오차(MAE 3.84℃)가 가장 커서 화면·가중 합산에서 제외(2026-12-16)",
+      "samples": 11,
       "mae_c": 3.836,
-      "bias_c": 3.84,
-      "note": "11회차 실황 보정 결과 오차(MAE 3.84℃)가 가장 커서 화면·가중 합산에서 제외(2026-12-16)"
+      "bias_c": 3.84
     }
+  },
+  "weight_basis": {
+    "measured_models": [
+      "ecmwf",
+      "ukmo",
+      "apple",
+      "gfs",
+      "icon"
+    ],
+    "unmeasured_models": {},
+    "prior_weights": {
+      "ecmwf": 0.4118,
+      "ukmo": 0.2588,
+      "apple": 0.1412,
+      "gfs": 0.1176,
+      "icon": 0.0706
+    },
+    "note": "표본이 있는 모델은 MAE 역가중 학습값과 사전 가중치를 alpha로 혼합, 표본이 없는 모델은 사전 가중치 고정."
   }
 }

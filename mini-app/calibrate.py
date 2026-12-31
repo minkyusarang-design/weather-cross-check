@@ -9,6 +9,8 @@
   EXCLUDED_MODELS로만 보존하므로, 이 스크립트를 다시 돌려도 JMA가 가중치 계산에 되살아나지 않는다.
 - 실측 대조 표본이 없는 모델(Apple 예측이 모두 null 등)은 학습 가중치에서 빼고
   사전 가중치(prior)를 그대로 유지한 채 weight_basis에 근거를 남긴다.
+- 기상청 실측을 읽지 못한 때(파싱 실패·관측 지연)는 Apple 실황으로 대신하지 않고
+  보정 표본을 추가하지 않는다(Apple 오차 0 왜곡 방지).
 - `--recompute-only` 는 새 실황을 호출하지 않고, 쌓인 로그만으로 weights.json /
   calibrated_weights.py 를 다시 만든다(회차 수가 늘지 않는다).
 """
@@ -66,27 +68,45 @@ def fetch_current_snapshot():
     # 관측 시각을 확인할 수 없거나 3시간 넘게 지난 값(지연/구관측)은 실측 대조에 쓰지 않는다.
     if kma_obs and kma_obs.get("stale"):
         kma_obs = None
+    # 기상청 실측이 없을 때 Apple 실황으로 대신하면 Apple 오차가 0이 되어 성적이 왜곡된다.
+    # (교차검수 PR #1 지적) 실측 대조 표본은 기상청 청주 실측이 정상일 때만 추가한다.
+    if not kma_obs or kma_obs.get("temp_c") is None:
+        raise RuntimeError(
+            "기상청 청주 실측을 읽지 못했습니다(파싱 실패·관측 지연). Apple 실황으로 대체하지 않고 보정 표본을 추가하지 않습니다."
+        )
     apple_raw = wapp._fetch_apple_weather(LAT, LON)
     om = wapp._fetch_open_meteo(LAT, LON)
 
     now_kst = datetime.now(KST)
     apple_now = apple_raw.get("now") or apple_raw.get("current") or {}
-    obs_temp = kma_obs.get("temp_c") if kma_obs else None
-    used_station = kma_obs.get("station") if kma_obs else None
-    used_obs_time = kma_obs.get("obs_time") if kma_obs else None
-    if obs_temp is None:
-        obs_temp = apple_now.get("temperature_c")
-        used_station = "Apple"
-        used_obs_time = apple_now.get("time") or now_kst.strftime("%Y-%m-%dT%H:%M")
+    obs_temp = kma_obs.get("temp_c")
+    used_station = kma_obs.get("station")
+    used_obs_time = kma_obs.get("obs_time")
 
     hourly = om.get("hourly", {})
     times = hourly.get("time", [])
-    cur_prefix = now_kst.strftime("%Y-%m-%dT%H:00")
-    idx = 0
+    # 모델 예측은 기상청 관측 시각과 같은 정시 칸과 대조한다(관측 시각을 모르면 현재 시각 정시).
+    # 실행 시각이 다음 정시로 넘어가도 관측과 1시간 어긋난 예측이 섞여 오차가 부풀지 않게 한다.
+    target_prefix = None
+    if used_obs_time:
+        try:
+            target_prefix = datetime.strptime(used_obs_time, "%Y-%m-%d %H:%M").strftime("%Y-%m-%dT%H:00")
+        except Exception:
+            target_prefix = None
+    if not target_prefix:
+        target_prefix = now_kst.strftime("%Y-%m-%dT%H:00")
+    idx = None
     for i, t in enumerate(times):
-        if t == cur_prefix:
+        if t == target_prefix:
             idx = i
             break
+    if idx is None:
+        for i, t in enumerate(times):
+            if t >= target_prefix:
+                idx = i
+                break
+    if idx is None:
+        idx = 0
 
     preds = {
         "ecmwf": wapp._pick_val(hourly, "temperature_2m_ecmwf_ifs025", idx),
@@ -242,7 +262,11 @@ def main():
         snap = log[-1] if log else {}
         updated_kst = snap.get("ts_kst") or datetime.now(KST).strftime("%Y-%m-%d %H:%M")
     else:
-        snap = fetch_current_snapshot()
+        try:
+            snap = fetch_current_snapshot()
+        except RuntimeError as e:
+            print(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            raise SystemExit(1)
         log.append(snap)
         with open(LOG_PATH, "w", encoding="utf-8") as f:
             json.dump(log, f, ensure_ascii=False, indent=2)

@@ -152,5 +152,19 @@
       "gfs": 5.3,
       "icon": 6.7
     }
+  },
+  {
+    "ts_kst": "2026-12-31 12:01",
+    "obs_station": "청주",
+    "obs_time": "2026-12-31 11:00",
+    "obs_temp_c": 1.1,
+    "preds": {
+      "ecmwf": 4.7,
+      "ukmo": 1.7,
+      "jma": null,
+      "apple": 4,
+      "gfs": 3.3,
+      "icon": 1.1
+    }
   }
 ]
